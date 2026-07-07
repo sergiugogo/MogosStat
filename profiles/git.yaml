@@ -1,0 +1,28 @@
+app:
+  name: "Git"
+  id: "git"
+  website: "https://git-scm.com/"
+  category: "runtime"
+  description: "Version control system."
+
+detection:
+  paths:
+    - '%PROGRAMFILES%/Git'
+
+paths:
+  - pattern: '**/.git/objects/**'
+    classification: keep
+    category: data
+    description: "Repository history. This IS your version control data."
+    consequences: "Repository corruption; unpushed commits permanently lost."
+    confidence: verified
+
+  - pattern: '**/.git/rr-cache/**'
+    classification: safe
+    category: cache
+    description: "Recorded merge-conflict resolutions (rerere)."
+    consequences: "Previously auto-resolved conflicts must be resolved by hand again."
+    regeneration: "Rebuilt as you resolve future conflicts (if rerere is enabled)."
+    typical_size: "1MB - 100MB"
+    confidence: verified
+    source: "https://git-scm.com/docs/git-rerere"

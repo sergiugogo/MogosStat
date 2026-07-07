@@ -1,0 +1,27 @@
+app:
+  name: "Slack"
+  id: "slack"
+  website: "https://slack.com/"
+  category: "communication"
+  description: "Team chat app (Electron-based)."
+
+detection:
+  paths:
+    - '%LOCALAPPDATA%/slack'
+    - '%APPDATA%/Slack'
+  processes:
+    - "slack.exe"
+
+inherits:
+  - from: electron-base
+    vars: { DATA: '%APPDATA%/Slack' }
+
+paths:
+  - pattern: '%APPDATA%/Slack/Service Worker/CacheStorage/**'
+    classification: safe
+    category: cache
+    description: "Cached workspace resources."
+    consequences: "Workspaces reload their assets on next launch."
+    regeneration: "Automatically."
+    typical_size: "100MB - 2GB"
+    confidence: verified

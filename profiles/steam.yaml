@@ -1,0 +1,67 @@
+app:
+  name: "Steam"
+  id: "steam"
+  website: "https://store.steampowered.com/"
+  category: "game-platform"
+  description: "Valve's game distribution platform."
+
+detection:
+  registry_keys:
+    - 'HKCU\SOFTWARE\Valve\Steam'
+    - 'HKLM\SOFTWARE\Valve\Steam'
+  paths:
+    - '%PROGRAMFILES(X86)%/Steam'
+  processes:
+    - "steam.exe"
+
+paths:
+  - pattern: '%PROGRAMFILES(X86)%/Steam/appcache/**'
+    classification: safe
+    category: cache
+    description: "Steam client UI and app metadata cache."
+    consequences: "Steam re-downloads store/library metadata; first launch is slower."
+    regeneration: "Automatically on next launch."
+    typical_size: "100MB - 1GB"
+    confidence: verified
+
+  - pattern: '%PROGRAMFILES(X86)%/Steam/steamapps/shadercache/**'
+    classification: safe
+    category: cache
+    description: "Pre-compiled GPU shaders per game."
+    consequences: "Games may stutter briefly or take longer on first launch while shaders recompile/re-download."
+    regeneration: "Automatically per game (Steam also re-downloads shared shader caches)."
+    typical_size: "1GB - 50GB"
+    confidence: verified
+    source: "https://help.steampowered.com/en/faqs/view/3F3A-4E1E-1AF0-4B69"
+
+  - pattern: '%PROGRAMFILES(X86)%/Steam/steamapps/downloading/**'
+    classification: safe
+    category: temp
+    description: "Partially downloaded game updates."
+    consequences: "In-progress downloads restart from zero."
+    regeneration: "Steam re-downloads on demand."
+    typical_size: "0 - 50GB"
+    confidence: verified
+
+  - pattern: '%PROGRAMFILES(X86)%/Steam/steamapps/temp/**'
+    classification: safe
+    category: temp
+    description: "Temporary files from game installs/updates."
+    consequences: "None."
+    regeneration: "As needed."
+    typical_size: "0 - 5GB"
+    confidence: verified
+
+  - pattern: '%PROGRAMFILES(X86)%/Steam/steamapps/common/**'
+    classification: keep
+    category: data
+    description: "Installed games. Uninstall via Steam instead of deleting files."
+    consequences: "Games break or show as installed-but-corrupt; re-download can be hundreds of GB."
+    confidence: verified
+
+  - pattern: '%PROGRAMFILES(X86)%/Steam/userdata/**'
+    classification: keep
+    category: data
+    description: "Per-user game settings and saves not covered by Steam Cloud."
+    consequences: "Possible permanent loss of save games."
+    confidence: verified

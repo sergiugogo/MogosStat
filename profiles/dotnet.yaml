@@ -1,0 +1,49 @@
+app:
+  name: ".NET / NuGet"
+  id: "dotnet"
+  website: "https://dotnet.microsoft.com/"
+  category: "runtime"
+  description: ".NET SDK and NuGet package manager."
+
+detection:
+  paths:
+    - '%PROGRAMFILES%/dotnet'
+    - '%USERPROFILE%/.nuget'
+
+paths:
+  - pattern: '%USERPROFILE%/.nuget/packages/**'
+    classification: caution
+    category: cache
+    description: "NuGet global package cache. Projects restore from here without network access."
+    consequences: "Next builds re-download packages ('dotnet restore'). Slower builds, nothing lost."
+    regeneration: "Automatically on the next restore."
+    typical_size: "1GB - 20GB"
+    confidence: verified
+    source: "https://learn.microsoft.com/nuget/consume-packages/managing-the-global-packages-and-cache-folders"
+
+  - pattern: '%LOCALAPPDATA%/NuGet/v3-cache/**'
+    classification: safe
+    category: cache
+    description: "NuGet HTTP metadata cache."
+    consequences: "Package metadata re-downloads on next restore."
+    regeneration: "Automatically."
+    typical_size: "100MB - 2GB"
+    confidence: verified
+
+  - pattern: '**/bin/Debug/**'
+    classification: caution
+    category: build
+    description: ".NET debug build output for a project."
+    consequences: "Next build recompiles. No source affected."
+    regeneration: "Recreated by the next build."
+    typical_size: "10MB - 5GB per project"
+    confidence: verified
+
+  - pattern: '**/obj/**'
+    classification: caution
+    category: build
+    description: ".NET intermediate build files."
+    consequences: "Next build recreates them."
+    regeneration: "Recreated by the next build."
+    typical_size: "10MB - 2GB per project"
+    confidence: verified

@@ -1,0 +1,27 @@
+app:
+  name: "Discord"
+  id: "discord"
+  website: "https://discord.com/"
+  category: "communication"
+  description: "Voice, video and text chat app (Electron-based)."
+
+detection:
+  paths:
+    - '%LOCALAPPDATA%/Discord'
+    - '%APPDATA%/discord'
+  processes:
+    - "Discord.exe"
+
+inherits:
+  - from: electron-base
+    vars: { DATA: '%APPDATA%/discord' }
+
+paths:
+  - pattern: '%APPDATA%/discord/module_data/**'
+    classification: caution
+    category: data
+    description: "Discord native modules (voice, krisp, etc.)."
+    consequences: "Discord re-downloads modules on next launch; voice may be unavailable until then."
+    regeneration: "Automatically on next launch."
+    typical_size: "100MB - 500MB"
+    confidence: community

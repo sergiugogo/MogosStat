@@ -1,0 +1,19 @@
+app:
+  name: "Microsoft Edge"
+  id: "microsoft-edge"
+  website: "https://www.microsoft.com/edge"
+  category: "browser"
+  description: "Microsoft's Chromium-based web browser."
+
+detection:
+  registry_keys:
+    - 'HKLM\SOFTWARE\Microsoft\Edge'
+  paths:
+    - '%PROGRAMFILES(X86)%/Microsoft/Edge'
+    - '%LOCALAPPDATA%/Microsoft/Edge'
+  processes:
+    - "msedge.exe"
+
+inherits:
+  - from: chromium-base
+    vars: { DATA: '%LOCALAPPDATA%/Microsoft/Edge/User Data' }

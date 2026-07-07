@@ -1,0 +1,147 @@
+app:
+  name: "Windows"
+  id: "windows-system"
+  category: "system"
+  description: "Windows operating system temp files, caches, and logs."
+
+detection:
+  paths:
+    - '%SYSTEMROOT%'
+
+paths:
+  - pattern: '%TEMP%/**'
+    classification: safe
+    category: temp
+    description: "Per-user temporary files. Apps are required to tolerate this folder being emptied."
+    consequences: "None for files not currently in use. In-use files are skipped automatically."
+    regeneration: "Apps recreate temp files as needed."
+    typical_size: "500MB - 10GB"
+    confidence: verified
+    source: "https://learn.microsoft.com/windows/win32/fileio/creating-and-using-a-temporary-file"
+
+  - pattern: 'C:/Windows/Temp/**'
+    classification: safe
+    category: temp
+    description: "System-wide temporary files."
+    consequences: "None for files not currently in use."
+    regeneration: "Recreated by system services as needed."
+    typical_size: "100MB - 5GB"
+    confidence: verified
+
+  - pattern: 'C:/Windows/Prefetch/**'
+    classification: safe
+    category: cache
+    description: "Application launch traces Windows uses to speed up program startup."
+    consequences: "Programs start marginally slower for the first launch or two while traces rebuild. Cleaning this rarely helps performance."
+    regeneration: "Automatically as you launch programs."
+    typical_size: "50MB - 500MB"
+    confidence: verified
+    source: "https://learn.microsoft.com/windows/win32/services/service-control-manager"
+
+  - pattern: 'C:/Windows/SoftwareDistribution/Download/**'
+    classification: safe
+    category: cache
+    description: "Downloaded Windows Update packages that have already been installed or superseded."
+    consequences: "Pending (not yet installed) updates re-download. Nothing installed is affected."
+    regeneration: "Windows Update re-downloads what it needs."
+    typical_size: "500MB - 10GB"
+    confidence: verified
+    source: "https://learn.microsoft.com/troubleshoot/windows-client/installing-updates-features-roles/additional-resources-for-windows-update"
+
+  - pattern: 'C:/Windows/Logs/CBS/**'
+    classification: safe
+    category: log
+    description: "Component-Based Servicing logs from Windows Update and DISM operations."
+    consequences: "Loses servicing history useful only for troubleshooting past update failures."
+    regeneration: "New logs are written on the next servicing operation."
+    typical_size: "50MB - 2GB"
+    confidence: verified
+
+  - pattern: '%PROGRAMDATA%/Microsoft/Windows/WER/**'
+    classification: safe
+    category: log
+    description: "Windows Error Reporting crash dumps and reports."
+    consequences: "Past crash reports unavailable for debugging. No functional impact."
+    regeneration: "New reports are created on future crashes."
+    typical_size: "100MB - 5GB"
+    confidence: verified
+
+  - pattern: '%LOCALAPPDATA%/Microsoft/Windows/Explorer/thumbcache_*.db'
+    classification: safe
+    category: cache
+    description: "Explorer thumbnail cache."
+    consequences: "Folders briefly show generic icons while thumbnails regenerate."
+    regeneration: "Automatically as you browse folders."
+    typical_size: "100MB - 2GB"
+    confidence: verified
+
+  - pattern: '%LOCALAPPDATA%/Microsoft/Windows/Explorer/iconcache_*.db'
+    classification: safe
+    category: cache
+    description: "Explorer icon cache."
+    consequences: "Icons briefly render slower while the cache rebuilds."
+    regeneration: "Automatically."
+    typical_size: "10MB - 500MB"
+    confidence: verified
+
+  - pattern: '%LOCALAPPDATA%/Microsoft/Windows/INetCache/**'
+    classification: safe
+    category: cache
+    description: "Legacy Internet cache (IE/WebView/Office web content)."
+    consequences: "Cached web content re-downloads."
+    regeneration: "Automatically."
+    typical_size: "50MB - 1GB"
+    confidence: verified
+
+  - pattern: 'C:/Windows.old/**'
+    classification: caution
+    category: system
+    description: "Previous Windows installation kept after a major upgrade, used for rollback."
+    consequences: "You can no longer roll back to the previous Windows version. Windows deletes this automatically after ~10 days."
+    regeneration: "Does not regenerate."
+    typical_size: "10GB - 40GB"
+    confidence: verified
+    source: "https://support.microsoft.com/windows/delete-your-previous-version-of-windows"
+
+  - pattern: 'C:/Windows/System32/**'
+    classification: keep
+    category: system
+    description: "Core Windows system files. Never delete anything here."
+    consequences: "Deleting files here can make Windows unbootable."
+    confidence: verified
+
+  - pattern: 'C:/Windows/WinSxS/**'
+    classification: keep
+    category: system
+    description: "Windows component store. Its reported size is misleading (heavy hardlinking). Only DISM may clean it."
+    consequences: "Manual deletion breaks Windows servicing and can make the OS unrepairable."
+    confidence: verified
+    source: "https://learn.microsoft.com/windows-hardware/manufacture/desktop/clean-up-the-winsxs-folder"
+
+  - pattern: 'C:/Windows/Boot/**'
+    classification: keep
+    category: system
+    description: "Boot environment files."
+    consequences: "Deleting files here can make Windows unbootable."
+    confidence: verified
+
+  - pattern: 'C:/hiberfil.sys'
+    classification: keep
+    category: system
+    description: "Hibernation image. Managed by Windows (disable via 'powercfg /h off', never by deleting)."
+    consequences: "Cannot be deleted while in use; disabling hibernation is the supported way to reclaim it."
+    confidence: verified
+
+  - pattern: 'C:/pagefile.sys'
+    classification: keep
+    category: system
+    description: "Virtual memory page file, managed by Windows."
+    consequences: "Cannot be deleted while Windows runs; resize via System settings instead."
+    confidence: verified
+
+  - pattern: 'C:/swapfile.sys'
+    classification: keep
+    category: system
+    description: "Swap file for UWP apps, managed by Windows."
+    consequences: "Managed automatically by Windows."
+    confidence: verified

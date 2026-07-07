@@ -1,0 +1,54 @@
+app:
+  name: "JetBrains IDEs"
+  id: "jetbrains"
+  website: "https://www.jetbrains.com/"
+  category: "ide"
+  description: "IntelliJ IDEA, PyCharm, WebStorm, Rider, CLion and other JetBrains IDEs."
+
+detection:
+  paths:
+    - '%LOCALAPPDATA%/JetBrains'
+    - '%APPDATA%/JetBrains'
+
+paths:
+  - pattern: '%LOCALAPPDATA%/JetBrains/*/caches/**'
+    classification: safe
+    category: cache
+    description: "IDE index caches (symbol indexes, VFS caches)."
+    consequences: "The IDE re-indexes open projects on next launch, can take several minutes for large projects."
+    regeneration: "Automatically on next project open."
+    typical_size: "1GB - 20GB"
+    confidence: verified
+    source: "https://www.jetbrains.com/help/idea/directories-used-by-the-ide-to-store-settings-caches-plugins-and-logs.html"
+
+  - pattern: '%LOCALAPPDATA%/JetBrains/*/log/**'
+    classification: safe
+    category: log
+    description: "IDE logs."
+    consequences: "Loses logs useful only for support tickets."
+    regeneration: "New logs each session."
+    typical_size: "50MB - 1GB"
+    confidence: verified
+
+  - pattern: '%LOCALAPPDATA%/JetBrains/*/tmp/**'
+    classification: safe
+    category: temp
+    description: "IDE temporary files."
+    consequences: "None."
+    regeneration: "As needed."
+    typical_size: "10MB - 500MB"
+    confidence: verified
+
+  - pattern: '%APPDATA%/JetBrains/*/options/**'
+    classification: keep
+    category: config
+    description: "IDE settings and configuration."
+    consequences: "IDE settings reset to defaults."
+    confidence: verified
+
+  - pattern: '%APPDATA%/JetBrains/*/plugins/**'
+    classification: keep
+    category: data
+    description: "Installed IDE plugins."
+    consequences: "Plugins would need to be reinstalled."
+    confidence: verified

@@ -1,0 +1,38 @@
+app:
+  name: "Docker Desktop"
+  id: "docker-desktop"
+  website: "https://www.docker.com/products/docker-desktop/"
+  category: "runtime"
+  description: "Container platform for Windows (WSL2/Hyper-V based)."
+
+detection:
+  paths:
+    - '%PROGRAMFILES%/Docker/Docker'
+    - '%LOCALAPPDATA%/Docker'
+  processes:
+    - "Docker Desktop.exe"
+
+paths:
+  - pattern: '%LOCALAPPDATA%/Docker/log/**'
+    classification: safe
+    category: log
+    description: "Docker Desktop diagnostic logs."
+    consequences: "Loses logs useful only for support tickets."
+    regeneration: "New logs are written as Docker runs."
+    typical_size: "50MB - 1GB"
+    confidence: community
+
+  - pattern: '%LOCALAPPDATA%/Docker/wsl/**'
+    classification: keep
+    category: data
+    description: "Docker's WSL2 virtual disks. All images, containers and volumes live inside these files. Reclaim space with 'docker system prune' inside Docker, never by deleting the disk."
+    consequences: "Every image, container and volume is permanently lost."
+    confidence: verified
+    source: "https://docs.docker.com/desktop/settings-and-maintenance/settings/#resources"
+
+  - pattern: '%APPDATA%/Docker/**'
+    classification: keep
+    category: config
+    description: "Docker Desktop settings."
+    consequences: "Docker Desktop resets to default configuration."
+    confidence: community

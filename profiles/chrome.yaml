@@ -1,0 +1,31 @@
+app:
+  name: "Google Chrome"
+  id: "google-chrome"
+  website: "https://www.google.com/chrome/"
+  category: "browser"
+  description: "Google's Chromium-based web browser."
+
+detection:
+  registry_keys:
+    - 'HKLM\SOFTWARE\Google\Chrome'
+    - 'HKCU\SOFTWARE\Google\Chrome'
+  paths:
+    - '%PROGRAMFILES%/Google/Chrome'
+    - '%PROGRAMFILES(X86)%/Google/Chrome'
+    - '%LOCALAPPDATA%/Google/Chrome'
+  processes:
+    - "chrome.exe"
+
+inherits:
+  - from: chromium-base
+    vars: { DATA: '%LOCALAPPDATA%/Google/Chrome/User Data' }
+
+paths:
+  - pattern: '%LOCALAPPDATA%/Google/Chrome/User Data/SwReporter/**'
+    classification: safe
+    category: temp
+    description: "Chrome Software Reporter tool downloads (deprecated Google cleanup tool)."
+    consequences: "None; the tool re-downloads if Google ships it again."
+    regeneration: "Automatically by Chrome's updater if needed."
+    typical_size: "20MB - 60MB"
+    confidence: verified

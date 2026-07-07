@@ -1,0 +1,19 @@
+app:
+  name: "Brave"
+  id: "brave"
+  website: "https://brave.com/"
+  category: "browser"
+  description: "Privacy-focused Chromium-based browser."
+
+detection:
+  registry_keys:
+    - 'HKLM\SOFTWARE\BraveSoftware'
+  paths:
+    - '%PROGRAMFILES%/BraveSoftware/Brave-Browser'
+    - '%LOCALAPPDATA%/BraveSoftware/Brave-Browser'
+  processes:
+    - "brave.exe"
+
+inherits:
+  - from: chromium-base
+    vars: { DATA: '%LOCALAPPDATA%/BraveSoftware/Brave-Browser/User Data' }

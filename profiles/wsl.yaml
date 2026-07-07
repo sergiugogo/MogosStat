@@ -1,0 +1,44 @@
+app:
+  name: "Windows Subsystem for Linux"
+  id: "wsl"
+  website: "https://learn.microsoft.com/windows/wsl/"
+  category: "runtime"
+  description: "Linux environments running on Windows (WSL1/WSL2)."
+
+detection:
+  paths:
+    - '%SYSTEMROOT%/System32/wsl.exe'
+
+paths:
+  - pattern: '%LOCALAPPDATA%/wsl/**'
+    classification: keep
+    category: data
+    description: "WSL2 distribution virtual disks (newer installs). Your entire Linux filesystem lives inside these .vhdx files."
+    consequences: "The Linux distribution and everything in it is permanently lost."
+    confidence: verified
+    source: "https://learn.microsoft.com/windows/wsl/disk-space"
+
+  - pattern: '%LOCALAPPDATA%/Packages/*Linux*/LocalState/*.vhdx'
+    classification: keep
+    category: data
+    description: "WSL2 distribution virtual disk (Store-installed distros). Your entire Linux filesystem."
+    consequences: "The Linux distribution and everything in it is permanently lost."
+    confidence: verified
+    source: "https://learn.microsoft.com/windows/wsl/disk-space"
+
+  - pattern: '%LOCALAPPDATA%/Packages/*Ubuntu*/LocalState/*.vhdx'
+    classification: keep
+    category: data
+    description: "Ubuntu WSL2 virtual disk. Your entire Ubuntu filesystem."
+    consequences: "Ubuntu and everything installed or stored in it is permanently lost."
+    confidence: verified
+    source: "https://learn.microsoft.com/windows/wsl/disk-space"
+
+  - pattern: '%TEMP%/wsl-crashes/**'
+    classification: safe
+    category: log
+    description: "WSL crash dumps."
+    consequences: "Loses dumps useful only for debugging past WSL crashes."
+    regeneration: "New dumps are written if WSL crashes again."
+    typical_size: "0 - 500MB"
+    confidence: community

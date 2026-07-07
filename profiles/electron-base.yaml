@@ -1,0 +1,42 @@
+app:
+  name: "Electron Base"
+  id: "electron-base"
+  template: true
+  description: "Shared cache patterns for Electron apps. Inherit with DATA pointing at the app's %APPDATA% directory."
+
+paths:
+  - pattern: '${DATA}/Cache/**'
+    classification: safe
+    category: cache
+    description: "Electron HTTP cache."
+    consequences: "Remote assets re-download; slightly slower first launch."
+    regeneration: "Automatically."
+    typical_size: "50MB - 1GB"
+    confidence: verified
+
+  - pattern: '${DATA}/Code Cache/**'
+    classification: safe
+    category: cache
+    description: "Compiled JavaScript cache."
+    consequences: "Slightly slower first launch."
+    regeneration: "Automatically."
+    typical_size: "20MB - 500MB"
+    confidence: verified
+
+  - pattern: '${DATA}/GPUCache/**'
+    classification: safe
+    category: cache
+    description: "GPU shader cache."
+    consequences: "None noticeable."
+    regeneration: "Automatically."
+    typical_size: "1MB - 100MB"
+    confidence: verified
+
+  - pattern: '${DATA}/logs/**'
+    classification: safe
+    category: log
+    description: "Application logs."
+    consequences: "Loses logs useful only for debugging."
+    regeneration: "New logs each session."
+    typical_size: "10MB - 500MB"
+    confidence: verified

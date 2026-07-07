@@ -1,0 +1,73 @@
+app:
+  name: "Mozilla Firefox"
+  id: "firefox"
+  website: "https://www.mozilla.org/firefox/"
+  category: "browser"
+  description: "Mozilla's web browser (Gecko engine)."
+
+detection:
+  registry_keys:
+    - 'HKLM\SOFTWARE\Mozilla\Mozilla Firefox'
+  paths:
+    - '%PROGRAMFILES%/Mozilla Firefox'
+    - '%APPDATA%/Mozilla/Firefox'
+  processes:
+    - "firefox.exe"
+
+paths:
+  - pattern: '%LOCALAPPDATA%/Mozilla/Firefox/Profiles/*/cache2/**'
+    classification: safe
+    category: cache
+    description: "Firefox HTTP cache (website assets for faster page loads)."
+    consequences: "Websites load slightly slower on first visit while assets re-download."
+    regeneration: "Automatically as you browse."
+    typical_size: "200MB - 1GB"
+    confidence: verified
+    source: "https://support.mozilla.org/kb/how-clear-firefox-cache"
+
+  - pattern: '%LOCALAPPDATA%/Mozilla/Firefox/Profiles/*/startupCache/**'
+    classification: safe
+    category: cache
+    description: "Precompiled startup scripts and UI resources."
+    consequences: "Firefox starts slightly slower once while rebuilding."
+    regeneration: "Automatically on next launch."
+    typical_size: "10MB - 100MB"
+    confidence: verified
+
+  - pattern: '%LOCALAPPDATA%/Mozilla/Firefox/Profiles/*/shader-cache/**'
+    classification: safe
+    category: cache
+    description: "GPU shader cache."
+    consequences: "Brief rendering slowdown while shaders recompile."
+    regeneration: "Automatically."
+    typical_size: "1MB - 50MB"
+    confidence: verified
+
+  - pattern: '%APPDATA%/Mozilla/Firefox/Profiles/*/places.sqlite'
+    classification: caution
+    category: data
+    description: "Bookmarks AND browsing history (single database)."
+    consequences: "Deleting loses all bookmarks and history together."
+    confidence: verified
+    source: "https://support.mozilla.org/kb/profiles-where-firefox-stores-user-data"
+
+  - pattern: '%APPDATA%/Mozilla/Firefox/Profiles/*/logins.json'
+    classification: keep
+    category: data
+    description: "Saved passwords (encrypted)."
+    consequences: "All saved passwords lost."
+    confidence: verified
+
+  - pattern: '%APPDATA%/Mozilla/Firefox/Profiles/*/key4.db'
+    classification: keep
+    category: data
+    description: "Encryption key database for saved passwords."
+    consequences: "Saved passwords become undecryptable, effectively lost."
+    confidence: verified
+
+  - pattern: '%APPDATA%/Mozilla/Firefox/Profiles/*/prefs.js'
+    classification: keep
+    category: config
+    description: "Firefox settings and preferences."
+    consequences: "Browser resets to default settings."
+    confidence: verified

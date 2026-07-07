@@ -1,0 +1,62 @@
+app:
+  name: "Node.js / npm / yarn / pnpm"
+  id: "node"
+  website: "https://nodejs.org/"
+  category: "runtime"
+  description: "JavaScript runtime and its package managers."
+
+detection:
+  paths:
+    - '%PROGRAMFILES%/nodejs'
+    - '%APPDATA%/npm'
+  processes:
+    - "node.exe"
+
+paths:
+  - pattern: '%LOCALAPPDATA%/npm-cache/**'
+    classification: safe
+    category: cache
+    description: "npm package download cache (content-addressed; npm verifies integrity on use)."
+    consequences: "Next installs re-download packages from the registry, slower installs, nothing lost."
+    regeneration: "Automatically on the next 'npm install'."
+    typical_size: "500MB - 10GB"
+    confidence: verified
+    source: "https://docs.npmjs.com/cli/commands/npm-cache"
+
+  - pattern: '%APPDATA%/npm-cache/**'
+    classification: safe
+    category: cache
+    description: "npm package cache (older npm versions)."
+    consequences: "Next installs re-download packages."
+    regeneration: "Automatically on the next 'npm install'."
+    typical_size: "500MB - 5GB"
+    confidence: verified
+
+  - pattern: '%LOCALAPPDATA%/Yarn/Cache/**'
+    classification: safe
+    category: cache
+    description: "Yarn package download cache."
+    consequences: "Next installs re-download packages."
+    regeneration: "Automatically on the next 'yarn install'."
+    typical_size: "500MB - 10GB"
+    confidence: verified
+    source: "https://classic.yarnpkg.com/en/docs/cli/cache"
+
+  - pattern: '%LOCALAPPDATA%/pnpm/store/**'
+    classification: caution
+    category: cache
+    description: "pnpm content-addressable store. Unlike npm's cache, existing projects hard-link into this store."
+    consequences: "Projects installed with pnpm may break until you run 'pnpm install' again. Prefer 'pnpm store prune'."
+    regeneration: "Re-downloaded on the next 'pnpm install' per project."
+    typical_size: "1GB - 20GB"
+    confidence: verified
+    source: "https://pnpm.io/cli/store"
+
+  - pattern: '**/node_modules'
+    classification: caution
+    category: build
+    description: "Installed JavaScript dependencies for a project."
+    consequences: "The project won't build/run until you reinstall ('npm install'). Safe if you still have package.json and network access."
+    regeneration: "Recreated by the package manager from the lockfile."
+    typical_size: "100MB - 2GB per project"
+    confidence: verified

@@ -1,0 +1,55 @@
+app:
+  name: "Microsoft Office"
+  id: "microsoft-office"
+  website: "https://www.microsoft.com/microsoft-365"
+  category: "creative"
+  description: "Word, Excel, PowerPoint, Outlook and the rest of Microsoft 365."
+
+detection:
+  registry_keys:
+    - 'HKLM\SOFTWARE\Microsoft\Office'
+  paths:
+    - '%PROGRAMFILES%/Microsoft Office'
+    - '%PROGRAMFILES(X86)%/Microsoft Office'
+
+paths:
+  - pattern: '%LOCALAPPDATA%/Microsoft/Office/16.0/OfficeFileCache/**'
+    classification: caution
+    category: cache
+    description: "Office Document Cache for files opened from OneDrive/SharePoint. May contain changes not yet uploaded."
+    consequences: "Any pending (not yet synced) changes to cloud documents are lost. Fully synced files are unaffected and re-download on open."
+    regeneration: "Rebuilt automatically as you open cloud documents."
+    typical_size: "500MB - 10GB"
+    confidence: verified
+    source: "https://support.microsoft.com/office/delete-your-office-document-cache-b1d3765e-d71b-4bb8-99ca-acd22c42995d"
+
+  - pattern: '%APPDATA%/Microsoft/Word/**'
+    classification: keep
+    category: data
+    description: "Word AutoRecover files and unsaved document backups."
+    consequences: "Unsaved document recovery data is permanently lost."
+    confidence: verified
+
+  - pattern: '%APPDATA%/Microsoft/Excel/**'
+    classification: keep
+    category: data
+    description: "Excel AutoRecover files and unsaved workbook backups."
+    consequences: "Unsaved workbook recovery data is permanently lost."
+    confidence: verified
+
+  - pattern: '%LOCALAPPDATA%/Microsoft/Outlook/*.ost'
+    classification: caution
+    category: data
+    description: "Outlook offline mailbox cache. Re-syncs from the server, but can be tens of GB and must not be deleted while Outlook is running."
+    consequences: "Outlook re-downloads the entire mailbox on next start (slow on large mailboxes). POP accounts (.pst) would lose mail; this rule matches only .ost."
+    regeneration: "Automatically rebuilt from the mail server."
+    typical_size: "1GB - 50GB"
+    confidence: verified
+    source: "https://support.microsoft.com/office/introduction-to-outlook-data-files-pst-and-ost-222eaf92-a995-45d9-bde2-f331f60e2790"
+
+  - pattern: '%LOCALAPPDATA%/Microsoft/Outlook/*.pst'
+    classification: keep
+    category: data
+    description: "Outlook data file for POP accounts and archives. This IS your mail; it does not re-download."
+    consequences: "Permanent loss of email, contacts and calendar stored in the file."
+    confidence: verified

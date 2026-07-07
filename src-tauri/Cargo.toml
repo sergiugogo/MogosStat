@@ -1,0 +1,17 @@
+[package]
+name = "disksight-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+disksight-core = { path = "../crates/disksight-core" }
+tauri = { version = "2", features = [] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+include_dir = "0.7"
+sysinfo = "0.33"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }

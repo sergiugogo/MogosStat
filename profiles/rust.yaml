@@ -1,0 +1,65 @@
+app:
+  name: "Rust / Cargo"
+  id: "rust-cargo"
+  website: "https://www.rust-lang.org/"
+  category: "runtime"
+  description: "Rust toolchain and Cargo package manager."
+
+detection:
+  paths:
+    - '%USERPROFILE%/.cargo'
+    - '%USERPROFILE%/.rustup'
+
+paths:
+  - pattern: '%USERPROFILE%/.cargo/registry/cache/**'
+    classification: safe
+    category: cache
+    description: "Downloaded .crate archives."
+    consequences: "Next builds re-download crates from crates.io."
+    regeneration: "Automatically on the next 'cargo build'."
+    typical_size: "500MB - 5GB"
+    confidence: verified
+    source: "https://doc.rust-lang.org/cargo/guide/cargo-home.html"
+
+  - pattern: '%USERPROFILE%/.cargo/registry/src/**'
+    classification: safe
+    category: cache
+    description: "Extracted crate sources (unpacked from the .crate cache)."
+    consequences: "Re-extracted (or re-downloaded) on the next build."
+    regeneration: "Automatically on the next 'cargo build'."
+    typical_size: "1GB - 10GB"
+    confidence: verified
+
+  - pattern: '%USERPROFILE%/.cargo/git/**'
+    classification: safe
+    category: cache
+    description: "Cloned git dependencies."
+    consequences: "Git dependencies re-clone on the next build."
+    regeneration: "Automatically."
+    typical_size: "100MB - 2GB"
+    confidence: verified
+
+  - pattern: '**/target/debug/**'
+    classification: caution
+    category: build
+    description: "Cargo debug build artifacts for a project."
+    consequences: "The next 'cargo build' recompiles from scratch (can take minutes). No source code is affected."
+    regeneration: "Recreated by the next build."
+    typical_size: "1GB - 30GB per project"
+    confidence: verified
+
+  - pattern: '**/target/release/**'
+    classification: caution
+    category: build
+    description: "Cargo release build artifacts for a project."
+    consequences: "The next 'cargo build --release' recompiles from scratch."
+    regeneration: "Recreated by the next build."
+    typical_size: "500MB - 10GB per project"
+    confidence: verified
+
+  - pattern: '%USERPROFILE%/.rustup/toolchains/**'
+    classification: keep
+    category: data
+    description: "Installed Rust toolchains."
+    consequences: "Rust stops working until you reinstall the toolchain via rustup."
+    confidence: verified

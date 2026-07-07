@@ -1,0 +1,140 @@
+app:
+  name: "Chromium Base"
+  id: "chromium-base"
+  template: true
+  description: "Shared path patterns for all Chromium-based browsers. Inherit with DATA pointing at the browser's 'User Data' directory."
+
+paths:
+  - pattern: '${DATA}/*/Cache/**'
+    classification: safe
+    category: cache
+    description: "HTTP cache storing website assets (images, scripts, stylesheets) for faster page loads."
+    consequences: "Websites load slightly slower on first visit while assets re-download. No data loss."
+    regeneration: "Automatically as you browse; fully rebuilds within hours of normal browsing."
+    typical_size: "200MB - 2GB"
+    confidence: verified
+    source: "https://chromium.googlesource.com/chromium/src/+/main/net/disk_cache/"
+
+  - pattern: '${DATA}/*/Code Cache/**'
+    classification: safe
+    category: cache
+    description: "Compiled JavaScript bytecode cache for faster script execution."
+    consequences: "JavaScript takes slightly longer on first visit. No data loss."
+    regeneration: "Automatically as you visit websites."
+    typical_size: "100MB - 500MB"
+    confidence: verified
+    source: "https://v8.dev/blog/code-caching"
+
+  - pattern: '${DATA}/*/GPUCache/**'
+    classification: safe
+    category: cache
+    description: "GPU shader compilation cache."
+    consequences: "Brief visual stutter on first page load while shaders recompile."
+    regeneration: "Automatically."
+    typical_size: "10MB - 100MB"
+    confidence: verified
+
+  - pattern: '${DATA}/GrShaderCache/**'
+    classification: safe
+    category: cache
+    description: "Skia graphics shader cache shared across profiles."
+    consequences: "Minor rendering slowdown on next launch while it rebuilds."
+    regeneration: "Automatically."
+    typical_size: "10MB - 200MB"
+    confidence: verified
+
+  - pattern: '${DATA}/ShaderCache/**'
+    classification: safe
+    category: cache
+    description: "GPU shader cache shared across profiles."
+    consequences: "Minor rendering slowdown on next launch while it rebuilds."
+    regeneration: "Automatically."
+    typical_size: "10MB - 200MB"
+    confidence: verified
+
+  - pattern: '${DATA}/*/Service Worker/CacheStorage/**'
+    classification: safe
+    category: cache
+    description: "Cached resources for progressive web apps (PWAs) and offline-capable sites."
+    consequences: "PWAs re-download their cached data; some web apps may log you out."
+    regeneration: "Automatically when you revisit the site."
+    typical_size: "50MB - 500MB"
+    confidence: verified
+
+  - pattern: '${DATA}/*/Service Worker/ScriptCache/**'
+    classification: safe
+    category: cache
+    description: "Compiled service worker scripts."
+    consequences: "Service workers re-download and recompile on next visit."
+    regeneration: "Automatically when you revisit the site."
+    typical_size: "10MB - 100MB"
+    confidence: verified
+
+  - pattern: '${DATA}/*/Media Cache/**'
+    classification: safe
+    category: cache
+    description: "Cached audio/video streams."
+    consequences: "Previously watched media re-buffers from the network."
+    regeneration: "Automatically."
+    typical_size: "50MB - 500MB"
+    confidence: verified
+
+  - pattern: '${DATA}/*/DawnGraphiteCache/**'
+    classification: safe
+    category: cache
+    description: "WebGPU (Dawn) pipeline cache."
+    consequences: "WebGPU content recompiles pipelines on next use."
+    regeneration: "Automatically."
+    typical_size: "1MB - 100MB"
+    confidence: verified
+
+  - pattern: '${DATA}/*/DawnWebGPUCache/**'
+    classification: safe
+    category: cache
+    description: "WebGPU (Dawn) pipeline cache."
+    consequences: "WebGPU content recompiles pipelines on next use."
+    regeneration: "Automatically."
+    typical_size: "1MB - 100MB"
+    confidence: verified
+
+  - pattern: '${DATA}/*/Bookmarks'
+    classification: keep
+    category: data
+    description: "Your saved bookmarks. Irreplaceable if not synced."
+    consequences: "All bookmarks permanently lost."
+    confidence: verified
+
+  - pattern: '${DATA}/*/Bookmarks.bak'
+    classification: keep
+    category: data
+    description: "Automatic backup of your bookmarks."
+    consequences: "Bookmark backup lost; risky if the main file is ever corrupted."
+    confidence: verified
+
+  - pattern: '${DATA}/*/Login Data*'
+    classification: keep
+    category: data
+    description: "Saved passwords and autofill credentials (encrypted)."
+    consequences: "All saved passwords lost; you would need to re-enter them everywhere."
+    confidence: verified
+
+  - pattern: '${DATA}/*/Preferences'
+    classification: keep
+    category: config
+    description: "Browser settings, extension configuration, and UI preferences."
+    consequences: "Browser resets to defaults; extension settings may be lost."
+    confidence: verified
+
+  - pattern: '${DATA}/*/History*'
+    classification: caution
+    category: data
+    description: "Browsing history and visited URLs."
+    consequences: "All browsing history permanently deleted; address bar suggestions reset."
+    confidence: verified
+
+  - pattern: '${DATA}/*/Extensions/**'
+    classification: keep
+    category: data
+    description: "Installed browser extensions."
+    consequences: "Extensions would need to be reinstalled."
+    confidence: verified

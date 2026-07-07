@@ -1,0 +1,40 @@
+app:
+  name: "Epic Games Launcher"
+  id: "epic-games"
+  website: "https://store.epicgames.com/"
+  category: "game-platform"
+  description: "Epic's game store and launcher."
+
+detection:
+  paths:
+    - '%PROGRAMFILES(X86)%/Epic Games/Launcher'
+    - '%LOCALAPPDATA%/EpicGamesLauncher'
+  processes:
+    - "EpicGamesLauncher.exe"
+
+paths:
+  - pattern: '%LOCALAPPDATA%/EpicGamesLauncher/Saved/webcache*/**'
+    classification: safe
+    category: cache
+    description: "Launcher storefront web cache (the launcher UI is a web view)."
+    consequences: "The store UI loads slightly slower on next launch while the cache rebuilds."
+    regeneration: "Automatically on next launch."
+    typical_size: "100MB - 1GB"
+    confidence: verified
+    source: "https://www.epicgames.com/help/en-US/c-Category_EpicGamesStore/c-EpicGamesStore_LauncherSupport/troubleshooting-guide-for-the-epic-games-launcher-a000084725"
+
+  - pattern: '%LOCALAPPDATA%/EpicGamesLauncher/Saved/Logs/**'
+    classification: safe
+    category: log
+    description: "Launcher logs."
+    consequences: "Loses logs useful only for support tickets."
+    regeneration: "New logs each session."
+    typical_size: "10MB - 500MB"
+    confidence: verified
+
+  - pattern: '%PROGRAMFILES%/Epic Games/**'
+    classification: keep
+    category: data
+    description: "Installed games. Uninstall via the launcher instead of deleting files."
+    consequences: "Games break; re-download can be hundreds of GB."
+    confidence: verified

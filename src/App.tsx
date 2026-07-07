@@ -1,0 +1,266 @@
+import { useCallback, useEffect, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
+import { api } from "./api";
+import type {
+  AppInfo,
+  DriveInfo,
+  NodeDetails,
+  RecommendationGroup,
+  ScanProgress,
+  Summary,
+  TopFile,
+  TreemapNode,
+} from "./types";
+import { formatBytes, formatCount, RISK_COLORS } from "./format";
+import Treemap from "./components/Treemap";
+import DetailPanel from "./components/DetailPanel";
+import Recommendations from "./components/Recommendations";
+import TopFiles from "./components/TopFiles";
+import AppsView from "./components/AppsView";
+
+type Tab = "treemap" | "files" | "recommendations" | "apps";
+
+export default function App() {
+  const [drives, setDrives] = useState<DriveInfo[]>([]);
+  const [path, setPath] = useState("");
+  const [scanning, setScanning] = useState(false);
+  const [progress, setProgress] = useState<ScanProgress | null>(null);
+  const [summary, setSummary] = useState<Summary | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const [tab, setTab] = useState<Tab>("treemap");
+  const [treemapRoot, setTreemapRoot] = useState<TreemapNode | null>(null);
+  const [breadcrumb, setBreadcrumb] = useState<[number, string][]>([]);
+  const [details, setDetails] = useState<NodeDetails | null>(null);
+  const [recommendations, setRecommendations] = useState<RecommendationGroup[]>([]);
+  const [topFiles, setTopFiles] = useState<TopFile[]>([]);
+  const [apps, setApps] = useState<AppInfo[]>([]);
+
+  useEffect(() => {
+    api.listDrives().then((d) => {
+      setDrives(d);
+      if (d.length > 0) setPath(d[0].path);
+    });
+    api.getApps().then(setApps);
+    const unlisten = listen<ScanProgress>("scan-progress", (e) => {
+      setProgress(e.payload);
+    });
+    return () => {
+      unlisten.then((f) => f());
+    };
+  }, []);
+
+  const loadTreemap = useCallback(async (node: number | null) => {
+    const tm = await api.getTreemap(node, 2, 60);
+    setTreemapRoot(tm);
+    if (node === null) {
+      setBreadcrumb([[tm.id, tm.name]]);
+    } else {
+      const d = await api.getNodeDetails(node);
+      setBreadcrumb([...d.ancestors, [d.id, d.name]]);
+    }
+  }, []);
+
+  async function startScan() {
+    if (!path || scanning) return;
+    setScanning(true);
+    setError(null);
+    setProgress(null);
+    setSummary(null);
+    setTreemapRoot(null);
+    setDetails(null);
+    try {
+      const s = await api.startScan(path);
+      setSummary(s);
+      await loadTreemap(null);
+      const [recs, top] = await Promise.all([
+        api.getRecommendations(),
+        api.getTopFiles(500),
+      ]);
+      setRecommendations(recs);
+      setTopFiles(top);
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setScanning(false);
+      setProgress(null);
+    }
+  }
+
+  const inspect = useCallback(async (id: number) => {
+    const d = await api.getNodeDetails(id);
+    setDetails(d);
+  }, []);
+
+  const drill = useCallback(
+    async (id: number) => {
+      await loadTreemap(id);
+      await inspect(id);
+    },
+    [loadTreemap, inspect],
+  );
+
+  const inspectAndShowTreemap = useCallback(
+    async (id: number) => {
+      const d = await api.getNodeDetails(id);
+      setDetails(d);
+      await loadTreemap(d.is_dir ? d.id : (d.ancestors.at(-1)?.[0] ?? null));
+      setTab("treemap");
+    },
+    [loadTreemap],
+  );
+
+  return (
+    <div className="app">
+      <div className="topbar">
+        <div className="logo">
+          Disk<span>Sight</span>
+        </div>
+        <select
+          value={drives.some((d) => d.path === path) ? path : ""}
+          onChange={(e) => e.target.value && setPath(e.target.value)}
+          disabled={scanning}
+        >
+          <option value="">Custom path…</option>
+          {drives.map((d) => (
+            <option key={d.path} value={d.path}>
+              {d.path}, {formatBytes(d.free)} free of {formatBytes(d.total)}
+            </option>
+          ))}
+        </select>
+        <input
+          className="path-input"
+          type="text"
+          value={path}
+          onChange={(e) => setPath(e.target.value)}
+          placeholder="Drive or folder to scan, e.g. C:\"
+          disabled={scanning}
+        />
+        <button onClick={startScan} disabled={scanning || !path}>
+          {scanning ? "Scanning…" : "Scan"}
+        </button>
+        <div className="progress">
+          {scanning && progress
+            ? `${formatCount(progress.entries_scanned)} entries, ${progress.current_path}`
+            : error
+              ? `⚠ ${error}`
+              : ""}
+        </div>
+      </div>
+
+      {summary && (
+        <div className="summary-strip">
+          <div className="stat">
+            <b>{summary.root_path}</b>
+          </div>
+          <div className="stat">
+            <b>{formatBytes(summary.total_size)}</b> in{" "}
+            {formatCount(summary.total_files)} files
+          </div>
+          <div className="stat">
+            <span className="dot" style={{ background: RISK_COLORS.safe }} />
+            safe: <b>{formatBytes(summary.safe_size)}</b>
+          </div>
+          <div className="stat">
+            <span className="dot" style={{ background: RISK_COLORS.caution }} />
+            review: <b>{formatBytes(summary.caution_size)}</b>
+          </div>
+          <div className="stat">
+            <span className="dot" style={{ background: RISK_COLORS.keep }} />
+            keep: <b>{formatBytes(summary.keep_size)}</b>
+          </div>
+          <div className="stat">
+            <span className="dot" style={{ background: RISK_COLORS.unknown }} />
+            unknown (kept): <b>{formatBytes(summary.unknown_size)}</b>
+          </div>
+          <div className="stat" style={{ color: "var(--text-dim)" }}>
+            scanned in {(summary.duration_ms / 1000).toFixed(1)}s
+            {summary.issue_count > 0 ? ` · ${summary.issue_count} unreadable` : ""}
+          </div>
+          <div className="stat" style={{ marginLeft: "auto" }}>
+            <button
+              className="ghost"
+              onClick={async () => {
+                try {
+                  const saved = await api.exportCsv();
+                  await api.openInExplorer(saved);
+                } catch (e) {
+                  setError(String(e));
+                }
+              }}
+            >
+              Export CSV
+            </button>
+          </div>
+        </div>
+      )}
+
+      <div className="tabs">
+        {(
+          [
+            ["treemap", "Treemap"],
+            ["files", "Largest Files"],
+            ["recommendations", "Recommendations"],
+            ["apps", "Apps"],
+          ] as [Tab, string][]
+        ).map(([t, label]) => (
+          <button
+            key={t}
+            className={`tab ${tab === t ? "active" : ""}`}
+            onClick={() => setTab(t)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      <div className="main">
+        <div className="content">
+          {tab === "treemap" &&
+            (treemapRoot ? (
+              <>
+                <div className="breadcrumb">
+                  {breadcrumb.map(([id, name], i) => (
+                    <span key={id}>
+                      {i > 0 && <span className="sep"> / </span>}
+                      {i === breadcrumb.length - 1 ? (
+                        <span>{name}</span>
+                      ) : (
+                        <a onClick={() => drill(id)}>{name}</a>
+                      )}
+                    </span>
+                  ))}
+                </div>
+                <Treemap root={treemapRoot} onDrill={drill} onSelect={inspect} />
+              </>
+            ) : (
+              <div className="empty">
+                <h2>Welcome to DiskSight</h2>
+                <p>
+                  Pick a drive or folder above and hit <b>Scan</b>.<br />
+                  DiskSight will map every file, identify which app owns it, and
+                  tell you what is safe to delete, and why.
+                </p>
+                <p style={{ fontSize: 12 }}>
+                  Phase 1 is completely read-only. Nothing is ever modified.
+                </p>
+              </div>
+            ))}
+          {tab === "files" && <TopFiles files={topFiles} onSelect={inspect} />}
+          {tab === "recommendations" && (
+            <Recommendations
+              groups={recommendations}
+              onInspect={inspectAndShowTreemap}
+            />
+          )}
+          {tab === "apps" && <AppsView apps={apps} />}
+        </div>
+        {tab !== "apps" && (
+          <div className="sidebar">
+            <DetailPanel details={details} onNavigate={drill} />
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

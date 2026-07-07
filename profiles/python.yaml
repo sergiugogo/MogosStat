@@ -1,0 +1,43 @@
+app:
+  name: "Python / pip"
+  id: "python"
+  website: "https://www.python.org/"
+  category: "runtime"
+  description: "Python interpreter and pip package manager."
+
+detection:
+  paths:
+    - '%LOCALAPPDATA%/Programs/Python'
+    - '%LOCALAPPDATA%/pip'
+  processes:
+    - "python.exe"
+
+paths:
+  - pattern: '%LOCALAPPDATA%/pip/cache/**'
+    classification: safe
+    category: cache
+    description: "pip package download and wheel build cache."
+    consequences: "Next installs re-download (and possibly rebuild) packages, slower, nothing lost."
+    regeneration: "Automatically on the next 'pip install'."
+    typical_size: "500MB - 10GB"
+    confidence: verified
+    source: "https://pip.pypa.io/en/stable/topics/caching/"
+
+  - pattern: '**/__pycache__'
+    classification: safe
+    category: build
+    description: "Compiled Python bytecode (.pyc) for faster imports."
+    consequences: "First import after cleaning is marginally slower."
+    regeneration: "Automatically when the module is next imported."
+    typical_size: "1MB - 100MB per project"
+    confidence: verified
+    source: "https://docs.python.org/3/tutorial/modules.html#compiled-python-files"
+
+  - pattern: '**/.venv/**'
+    classification: caution
+    category: build
+    description: "A project's Python virtual environment."
+    consequences: "The project can't run until you recreate the venv and reinstall dependencies."
+    regeneration: "Recreate with 'python -m venv' + 'pip install -r requirements.txt'."
+    typical_size: "100MB - 5GB per project"
+    confidence: verified

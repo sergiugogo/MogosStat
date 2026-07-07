@@ -1,0 +1,91 @@
+app:
+  name: "Visual Studio Code"
+  id: "vscode"
+  website: "https://code.visualstudio.com/"
+  category: "ide"
+  description: "Microsoft's code editor (Electron-based)."
+
+detection:
+  paths:
+    - '%LOCALAPPDATA%/Programs/Microsoft VS Code'
+    - '%APPDATA%/Code'
+  processes:
+    - "Code.exe"
+
+paths:
+  - pattern: '%APPDATA%/Code/Cache/**'
+    classification: safe
+    category: cache
+    description: "Electron HTTP cache."
+    consequences: "None noticeable."
+    regeneration: "Automatically."
+    typical_size: "50MB - 500MB"
+    confidence: verified
+
+  - pattern: '%APPDATA%/Code/CachedData/**'
+    classification: safe
+    category: cache
+    description: "Compiled JavaScript cache for faster editor startup."
+    consequences: "VS Code starts slightly slower once while rebuilding."
+    regeneration: "Automatically on next launch."
+    typical_size: "100MB - 1GB"
+    confidence: verified
+
+  - pattern: '%APPDATA%/Code/CachedExtensionVSIXs/**'
+    classification: safe
+    category: cache
+    description: "Downloaded extension installers kept after installation."
+    consequences: "None; extensions are already installed."
+    regeneration: "Re-downloaded only if you reinstall an extension."
+    typical_size: "50MB - 2GB"
+    confidence: verified
+
+  - pattern: '%APPDATA%/Code/Code Cache/**'
+    classification: safe
+    category: cache
+    description: "Chromium code cache."
+    consequences: "Slightly slower first launch."
+    regeneration: "Automatically."
+    typical_size: "50MB - 500MB"
+    confidence: verified
+
+  - pattern: '%APPDATA%/Code/GPUCache/**'
+    classification: safe
+    category: cache
+    description: "GPU shader cache."
+    consequences: "None noticeable."
+    regeneration: "Automatically."
+    typical_size: "1MB - 50MB"
+    confidence: verified
+
+  - pattern: '%APPDATA%/Code/logs/**'
+    classification: safe
+    category: log
+    description: "Editor session logs."
+    consequences: "Loses logs useful only for debugging past sessions."
+    regeneration: "New logs each session."
+    typical_size: "10MB - 500MB"
+    confidence: verified
+
+  - pattern: '%APPDATA%/Code/User/workspaceStorage/**'
+    classification: caution
+    category: data
+    description: "Per-workspace state: unsaved-editor backups, extension workspace data."
+    consequences: "Unsaved 'hot exit' file contents and per-project extension state are lost."
+    regeneration: "Rebuilt per workspace, but unsaved edits are gone."
+    typical_size: "100MB - 5GB"
+    confidence: verified
+
+  - pattern: '%APPDATA%/Code/User/settings.json'
+    classification: keep
+    category: config
+    description: "Your editor settings."
+    consequences: "All VS Code settings reset to defaults."
+    confidence: verified
+
+  - pattern: '%USERPROFILE%/.vscode/extensions/**'
+    classification: keep
+    category: data
+    description: "Installed extensions."
+    consequences: "All extensions would need to be reinstalled."
+    confidence: verified
