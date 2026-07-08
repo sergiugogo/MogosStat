@@ -16,9 +16,10 @@ pub struct AppState {
     pub engine: Arc<ProfileEngine>,
     pub scan: Mutex<Option<Arc<AnalyzedScan>>>,
     pub scanning: Mutex<bool>,
-    /// Scan history + settings. None when the database could not be opened;
-    /// the app still works, it just doesn't remember scans.
-    pub db: Option<Mutex<Db>>,
+    /// Scan history, settings, and the quarantine manifest. None when the
+    /// database could not be opened; scanning still works, but cleanup is
+    /// refused (quarantine without a manifest would be untracked deletion).
+    pub db: Option<Arc<Mutex<Db>>>,
 }
 
 impl AppState {
@@ -27,8 +28,14 @@ impl AppState {
             engine: Arc::new(engine),
             scan: Mutex::new(None),
             scanning: Mutex::new(false),
-            db: db.map(Mutex::new),
+            db: db.map(|d| Arc::new(Mutex::new(d))),
         }
+    }
+
+    pub fn db(&self) -> Result<Arc<Mutex<Db>>, String> {
+        self.db
+            .clone()
+            .ok_or_else(|| "the DiskSight database is unavailable; cleanup is disabled".into())
     }
 
     pub fn current(&self) -> Result<Arc<AnalyzedScan>, String> {

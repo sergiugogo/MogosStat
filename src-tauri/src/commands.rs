@@ -3,6 +3,10 @@
 use std::sync::Arc;
 
 use disksight_core::analyzer::reports::{self, FileQuery, RecommendationGroup, Summary, TopFile};
+use disksight_core::cleaner::quarantine::{
+    self as quarantine, BatchView, CleanReport, CleanRequest, ItemOutcome, PurgeSummary,
+    SkippedPath,
+};
 use disksight_core::profiles::{detector, Classification, Confidence, RuleCategory};
 use disksight_core::{scan, Classifier, ScanOptions};
 use serde::Serialize;
@@ -477,6 +481,151 @@ fn iso_date(unix_seconds: i64) -> String {
     chrono::DateTime::from_timestamp(unix_seconds, 0)
         .map(|dt| dt.format("%Y-%m-%d %H:%M:%S").to_string())
         .unwrap_or_default()
+}
+
+/// Move scan nodes into quarantine. Policy gate: only nodes classified
+/// safe or caution may be cleaned; keep and unknown nodes are refused here,
+/// and the engine additionally refuses forbidden system paths. Nothing is
+/// deleted; files move to the per-volume quarantine folder.
+#[tauri::command]
+pub async fn clean_nodes(
+    node_ids: Vec<u32>,
+    label: String,
+    state: State<'_, AppState>,
+) -> Result<CleanReport, String> {
+    let analyzed = state.current()?;
+    let engine = state.engine.clone();
+    let db = state.db()?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut refused: Vec<SkippedPath> = Vec::new();
+        let mut requests: Vec<CleanRequest> = Vec::new();
+        for id in node_ids {
+            if id as usize >= analyzed.result.nodes.len() {
+                refused.push(SkippedPath {
+                    path: format!("node {id}"),
+                    reason: "invalid node id".into(),
+                });
+                continue;
+            }
+            let path = analyzed.result.full_path(id);
+            if analyzed.classified.is_unknown(id) {
+                refused.push(SkippedPath {
+                    path,
+                    reason: "unknown files are never cleaned".into(),
+                });
+                continue;
+            }
+            if analyzed.classified.classification(&engine, id) == Classification::Keep {
+                refused.push(SkippedPath {
+                    path,
+                    reason: "files classified keep are never cleaned".into(),
+                });
+                continue;
+            }
+            requests.push(CleanRequest {
+                path: std::path::PathBuf::from(path),
+                size_hint: Some(analyzed.result.nodes[id as usize].size),
+            });
+        }
+
+        let db = db.lock().unwrap();
+        let grace = quarantine::grace_days(&db);
+        let mut report = quarantine::quarantine_paths(
+            &db,
+            &label,
+            Some(&analyzed.result.root_path),
+            &requests,
+            grace,
+            None,
+        )
+        .map_err(|e| e.to_string())?;
+        report.skipped.extend(refused);
+        Ok(report)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[derive(Serialize)]
+pub struct QuarantineView {
+    pub batches: Vec<BatchView>,
+    pub pending_total: u64,
+    pub grace_days: u32,
+}
+
+#[tauri::command]
+pub async fn get_quarantine(state: State<'_, AppState>) -> Result<QuarantineView, String> {
+    let Some(db) = state.db.clone() else {
+        return Ok(QuarantineView {
+            batches: Vec::new(),
+            pending_total: 0,
+            grace_days: quarantine::DEFAULT_GRACE_DAYS,
+        });
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        let db = db.lock().unwrap();
+        Ok(QuarantineView {
+            batches: quarantine::list_quarantine(&db).map_err(|e| e.to_string())?,
+            pending_total: db
+                .quarantine_pending_total()
+                .map_err(|e| e.to_string())?
+                .max(0) as u64,
+            grace_days: quarantine::grace_days(&db),
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn restore_quarantine(
+    item_ids: Vec<i64>,
+    state: State<'_, AppState>,
+) -> Result<Vec<ItemOutcome>, String> {
+    let db = state.db()?;
+    tauri::async_runtime::spawn_blocking(move || {
+        quarantine::restore_items(&db.lock().unwrap(), &item_ids).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn purge_quarantine(
+    item_ids: Vec<i64>,
+    state: State<'_, AppState>,
+) -> Result<Vec<ItemOutcome>, String> {
+    let db = state.db()?;
+    tauri::async_runtime::spawn_blocking(move || {
+        quarantine::purge_items(&db.lock().unwrap(), &item_ids).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Purge batches whose grace period has passed. Called by the frontend on
+/// startup; the returned summary drives the "auto-purged N" notice.
+#[tauri::command]
+pub async fn purge_expired_quarantine(state: State<'_, AppState>) -> Result<PurgeSummary, String> {
+    let Some(db) = state.db.clone() else {
+        return Ok(PurgeSummary {
+            purged_count: 0,
+            purged_bytes: 0,
+        });
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        quarantine::purge_expired(&db.lock().unwrap()).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub fn set_grace_days(days: u32, state: State<'_, AppState>) -> Result<(), String> {
+    let db = state.db()?;
+    let db = db.lock().unwrap();
+    db.set_setting("grace_days", &days.to_string())
+        .map_err(|e| e.to_string())
 }
 
 /// Open Windows Explorer with the given file/folder selected.
