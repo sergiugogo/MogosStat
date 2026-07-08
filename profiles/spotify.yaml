@@ -13,12 +13,12 @@ detection:
 
 paths:
   - pattern: '%LOCALAPPDATA%/Spotify/Data/**'
-    classification: safe
-    category: cache
-    description: "Streamed-song audio cache (not your offline downloads)."
-    consequences: "Recently played songs re-stream from the network; slightly more bandwidth use."
-    regeneration: "Automatically as you listen."
-    typical_size: "1GB - 10GB"
+    classification: caution
+    category: media
+    description: "Spotify audio storage: the streaming cache AND, on current client versions, your downloaded (offline) songs and podcasts share this folder."
+    consequences: "Offline downloads are removed and must be re-downloaded per playlist; streamed songs re-buffer from the network."
+    regeneration: "Cache rebuilds automatically; offline downloads only by re-downloading each playlist in the app."
+    typical_size: "1GB - 50GB"
     confidence: verified
     source: "https://support.spotify.com/article/reinstall-spotify/"
 

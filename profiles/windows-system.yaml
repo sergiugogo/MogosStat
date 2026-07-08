@@ -13,7 +13,7 @@ paths:
     classification: safe
     category: temp
     description: "Per-user temporary files. Apps are required to tolerate this folder being emptied."
-    consequences: "None for files not currently in use. In-use files are skipped automatically."
+    consequences: "Files currently opened by a running app cannot be deleted (Windows blocks them). Careful: files you opened directly from a zip archive or email may have been extracted here; save them elsewhere before cleaning."
     regeneration: "Apps recreate temp files as needed."
     typical_size: "500MB - 10GB"
     confidence: verified
@@ -87,11 +87,19 @@ paths:
   - pattern: '%LOCALAPPDATA%/Microsoft/Windows/INetCache/**'
     classification: safe
     category: cache
-    description: "Legacy Internet cache (IE/WebView/Office web content)."
+    description: "Legacy Internet cache (IE/WebView/Office web content). The Outlook attachment folder inside it is protected by a separate rule."
     consequences: "Cached web content re-downloads."
     regeneration: "Automatically."
     typical_size: "50MB - 1GB"
     confidence: verified
+
+  - pattern: '%LOCALAPPDATA%/Microsoft/Windows/INetCache/Content.Outlook/**'
+    classification: keep
+    category: data
+    description: "Outlook Secure Temp folder: attachments you opened directly from email live here, including any you edited and saved in place without doing Save As."
+    consequences: "Documents edited directly from Outlook attachments are permanently lost; they never re-download."
+    confidence: verified
+    source: "https://support.microsoft.com/topic/description-of-how-outlook-saves-attachments-in-the-securetemp-folder"
 
   - pattern: 'C:/Windows.old/**'
     classification: caution

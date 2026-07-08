@@ -44,10 +44,10 @@ paths:
     confidence: verified
 
   - pattern: '%APPDATA%/Mozilla/Firefox/Profiles/*/places.sqlite'
-    classification: caution
+    classification: keep
     category: data
-    description: "Bookmarks AND browsing history (single database)."
-    consequences: "Deleting loses all bookmarks and history together."
+    description: "Bookmarks AND browsing history in a single database. Because it contains all bookmarks, it gets the same protection as Chromium's Bookmarks file."
+    consequences: "All bookmarks are permanently lost along with the history; irreplaceable unless Firefox Sync is enabled."
     confidence: verified
     source: "https://support.mozilla.org/kb/profiles-where-firefox-stores-user-data"
 

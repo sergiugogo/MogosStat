@@ -39,22 +39,14 @@ paths:
     typical_size: "100MB - 2GB"
     confidence: verified
 
-  - pattern: '**/target/debug/**'
+  - pattern: '**/target'
+    requires_sibling: 'Cargo.toml'
     classification: caution
     category: build
-    description: "Cargo debug build artifacts for a project."
+    description: "Cargo build artifacts for a project (a Cargo.toml sits next to this folder)."
     consequences: "The next 'cargo build' recompiles from scratch (can take minutes). No source code is affected."
     regeneration: "Recreated by the next build."
     typical_size: "1GB - 30GB per project"
-    confidence: verified
-
-  - pattern: '**/target/release/**'
-    classification: caution
-    category: build
-    description: "Cargo release build artifacts for a project."
-    consequences: "The next 'cargo build --release' recompiles from scratch."
-    regeneration: "Recreated by the next build."
-    typical_size: "500MB - 10GB per project"
     confidence: verified
 
   - pattern: '%USERPROFILE%/.rustup/toolchains/**'

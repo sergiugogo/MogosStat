@@ -53,9 +53,10 @@ paths:
     source: "https://pnpm.io/cli/store"
 
   - pattern: '**/node_modules'
+    requires_sibling: 'package.json'
     classification: caution
     category: build
-    description: "Installed JavaScript dependencies for a project."
+    description: "Installed JavaScript dependencies for a project (a package.json sits next to this folder)."
     consequences: "The project won't build/run until you reinstall ('npm install'). Safe if you still have package.json and network access."
     regeneration: "Recreated by the package manager from the lockfile."
     typical_size: "100MB - 2GB per project"

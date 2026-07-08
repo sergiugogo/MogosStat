@@ -30,19 +30,21 @@ paths:
     typical_size: "100MB - 2GB"
     confidence: verified
 
-  - pattern: '**/bin/Debug/**'
+  - pattern: '**/bin'
+    requires_sibling: '*.*proj'
     classification: caution
     category: build
-    description: ".NET debug build output for a project."
+    description: ".NET build output for a project (a .csproj/.vbproj/.fsproj sits next to this folder)."
     consequences: "Next build recompiles. No source affected."
     regeneration: "Recreated by the next build."
     typical_size: "10MB - 5GB per project"
     confidence: verified
 
-  - pattern: '**/obj/**'
+  - pattern: '**/obj'
+    requires_sibling: '*.*proj'
     classification: caution
     category: build
-    description: ".NET intermediate build files."
+    description: ".NET intermediate build files for a project (a .csproj/.vbproj/.fsproj sits next to this folder)."
     consequences: "Next build recreates them."
     regeneration: "Recreated by the next build."
     typical_size: "10MB - 2GB per project"
