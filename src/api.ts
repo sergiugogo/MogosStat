@@ -1,9 +1,13 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
   AppInfo,
+  CleanReport,
   DriveInfo,
   FileQuery,
+  ItemOutcome,
   NodeDetails,
+  PurgeSummary,
+  QuarantineView,
   RecommendationGroup,
   ScanRecord,
   Summary,
@@ -22,6 +26,15 @@ export const api = {
   getScanHistory: (root: string | null, limit = 20) =>
     invoke<ScanRecord[]>("get_scan_history", { root, limit }),
   accessTimesReliable: () => invoke<boolean>("access_times_reliable"),
+  cleanNodes: (nodeIds: number[], label: string) =>
+    invoke<CleanReport>("clean_nodes", { nodeIds, label }),
+  getQuarantine: () => invoke<QuarantineView>("get_quarantine"),
+  restoreQuarantine: (itemIds: number[]) =>
+    invoke<ItemOutcome[]>("restore_quarantine", { itemIds }),
+  purgeQuarantine: (itemIds: number[]) =>
+    invoke<ItemOutcome[]>("purge_quarantine", { itemIds }),
+  purgeExpiredQuarantine: () => invoke<PurgeSummary>("purge_expired_quarantine"),
+  setGraceDays: (days: number) => invoke<void>("set_grace_days", { days }),
   getApps: () => invoke<AppInfo[]>("get_apps"),
   exportCsv: () => invoke<string>("export_csv"),
   openInExplorer: (path: string) => invoke<void>("open_in_explorer", { path }),

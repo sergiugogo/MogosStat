@@ -17,8 +17,9 @@ import DetailPanel from "./components/DetailPanel";
 import Recommendations from "./components/Recommendations";
 import TopFiles from "./components/TopFiles";
 import AppsView from "./components/AppsView";
+import Quarantine from "./components/Quarantine";
 
-type Tab = "treemap" | "files" | "recommendations" | "apps";
+type Tab = "treemap" | "files" | "recommendations" | "quarantine" | "apps";
 
 export default function App() {
   const [drives, setDrives] = useState<DriveInfo[]>([]);
@@ -27,6 +28,7 @@ export default function App() {
   const [progress, setProgress] = useState<ScanProgress | null>(null);
   const [summary, setSummary] = useState<Summary | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
 
   const [tab, setTab] = useState<Tab>("treemap");
   const [treemapRoot, setTreemapRoot] = useState<TreemapNode | null>(null);
@@ -45,6 +47,16 @@ export default function App() {
     });
     api.getApps().then(setApps);
     api.accessTimesReliable().then(setReliableAccess);
+    // The one sanctioned automatic deletion: purge quarantine batches whose
+    // grace period has passed, and tell the user what happened.
+    api.purgeExpiredQuarantine().then((s) => {
+      if (s.purged_count > 0) {
+        setError(null);
+        setNotice(
+          `Quarantine: auto-deleted ${s.purged_count} expired item(s), freeing ${formatBytes(s.purged_bytes)}.`,
+        );
+      }
+    });
     const unlisten = listen<ScanProgress>("scan-progress", (e) => {
       setProgress(e.payload);
     });
@@ -165,7 +177,7 @@ export default function App() {
             ? `${formatCount(progress.entries_scanned)} entries, ${progress.current_path}`
             : error
               ? `⚠ ${error}`
-              : ""}
+              : (notice ?? "")}
         </div>
       </div>
 
@@ -231,6 +243,7 @@ export default function App() {
             ["treemap", "Treemap"],
             ["files", "Largest Files"],
             ["recommendations", "Recommendations"],
+            ["quarantine", "Quarantine"],
             ["apps", "Apps"],
           ] as [Tab, string][]
         ).map(([t, label]) => (
@@ -287,11 +300,13 @@ export default function App() {
             <Recommendations
               groups={recommendations}
               onInspect={inspectAndShowTreemap}
+              onRescan={startScan}
             />
           )}
+          {tab === "quarantine" && <Quarantine />}
           {tab === "apps" && <AppsView apps={apps} />}
         </div>
-        {tab !== "apps" && (
+        {tab !== "apps" && tab !== "quarantine" && (
           <div className="sidebar">
             <DetailPanel details={details} onNavigate={drill} />
           </div>

@@ -79,6 +79,7 @@ button.ghost {
   font-weight: 400;
 }
 button.ghost:hover:enabled { color: var(--text); border-color: var(--text-dim); }
+button.danger { background: var(--keep); }
 
 .progress {
   flex: 1;

@@ -115,6 +115,64 @@ export interface ScanRecord {
   unknown_size: number;
 }
 
+export interface SkippedPath {
+  path: string;
+  reason: string;
+}
+
+export interface CleanReport {
+  batch_id: number | null;
+  moved_count: number;
+  moved_bytes: number;
+  skipped: SkippedPath[];
+}
+
+export interface ItemOutcome {
+  item_id: number;
+  original_path: string;
+  ok: boolean;
+  error: string | null;
+}
+
+export interface QuarantineBatch {
+  id: number;
+  label: string;
+  created_at: number;
+  expires_at: number | null;
+  scan_root: string | null;
+}
+
+export type QuarantineState = "quarantined" | "restored" | "purged" | "failed";
+
+export interface QuarantineItem {
+  id: number;
+  batch_id: number;
+  original_path: string;
+  quarantine_path: string;
+  size: number;
+  is_dir: boolean;
+  mtime: number | null;
+  state: QuarantineState;
+  error: string | null;
+}
+
+export interface BatchView {
+  batch: QuarantineBatch;
+  items: QuarantineItem[];
+  pending_bytes: number;
+}
+
+export interface QuarantineView {
+  batches: BatchView[];
+  pending_total: number;
+  grace_days: number;
+}
+
+export interface PurgeSummary {
+  purged_count: number;
+  purged_bytes: number;
+}
+
 export interface AppInfo {
   id: string;
   name: string;
