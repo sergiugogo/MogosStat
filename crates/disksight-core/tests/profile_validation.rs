@@ -71,6 +71,33 @@ fn safe_rules_document_consequences_and_regeneration() {
     }
 }
 
+/// Location-independent globs (starting `**/`) match anywhere on disk, so
+/// they must declare a context condition (`requires_sibling` /
+/// `requires_child`) unless the directory name is distinctive enough to be
+/// unambiguous (dot-prefixed tool dirs, dunder names).
+#[test]
+fn broad_wildcard_rules_declare_context_conditions() {
+    let distinctive_prefixes = ["**/.git/", "**/__pycache__"];
+    let profiles = parser::load_profiles_dir(profiles_dir()).unwrap();
+    for p in &profiles {
+        for rule in &p.paths {
+            if !rule.pattern.starts_with("**/") {
+                continue;
+            }
+            let distinctive = distinctive_prefixes
+                .iter()
+                .any(|d| rule.pattern.starts_with(d) || rule.pattern == d.trim_end_matches('/'));
+            assert!(
+                rule.requires_sibling.is_some() || rule.requires_child.is_some() || distinctive,
+                "broad rule '{}' in '{}' needs requires_sibling/requires_child \
+                 (or add its distinctive name to this test's allowlist)",
+                rule.pattern,
+                p.app.id
+            );
+        }
+    }
+}
+
 /// No profile rule may mark anything under the hard-forbidden system
 /// locations as safe (docs/SAFETY.md hard rule 1).
 #[test]

@@ -3,7 +3,7 @@
 
 use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
 
-use super::parser::expand_env;
+use super::parser::expand_env_glob;
 use super::Profile;
 
 /// A rule after env expansion, tied back to its profile.
@@ -43,11 +43,14 @@ impl ProfileEngine {
 
         for (p_idx, profile) in profiles.iter().enumerate() {
             for (r_idx, rule) in profile.paths.iter().enumerate() {
-                let Some(expanded) = expand_env(&rule.pattern) else {
+                let Some(expanded) = expand_env_glob(&rule.pattern) else {
                     skipped.push(rule.pattern.clone());
                     continue;
                 };
-                let expanded = normalize(&expanded);
+                // Env values ending in a separator (JAVA_HOME=C:\jdk\) would
+                // otherwise leave a "//" that literal-separator globs can
+                // never match, silently killing the rule.
+                let expanded = collapse_slashes(&normalize(&expanded));
                 let compiled_idx = rules.len() as u32;
 
                 let mut add = |pattern: &str| -> Result<(), globset::Error> {
@@ -85,23 +88,28 @@ impl ProfileEngine {
         })
     }
 
-    /// Find the best rule for a path. When several rules match, the most
-    /// specific (longest expanded pattern) wins; on a tie the safest
-    /// classification wins (Keep > Caution > Safe) per the safety principles.
-    pub fn best_match(&self, normalized_path: &str) -> Option<RuleMatch> {
+    /// All rules matching a path, most-preferred first: the most specific
+    /// (longest expanded pattern) wins; on a tie the safest classification
+    /// wins (Keep > Caution > Safe) per the safety principles. Callers walk
+    /// this list to apply per-rule conditions (`requires_sibling` etc.).
+    pub fn candidates(&self, normalized_path: &str) -> Vec<u32> {
         let globs = self.glob_set.matches(normalized_path);
-        if globs.is_empty() {
-            return None;
-        }
-        let best = globs
-            .into_iter()
-            .map(|g| self.glob_to_rule[g])
-            .max_by_key(|&idx| {
-                let rule = &self.rules[idx as usize];
-                let class = self.rule(idx).classification;
-                (rule.expanded.len(), class)
-            })?;
-        Some(RuleMatch { compiled_idx: best })
+        let mut rule_indices: Vec<u32> = globs.into_iter().map(|g| self.glob_to_rule[g]).collect();
+        rule_indices.sort_unstable();
+        rule_indices.dedup();
+        rule_indices.sort_by_key(|&idx| {
+            let rule = &self.rules[idx as usize];
+            let class = self.rule(idx).classification;
+            std::cmp::Reverse((rule.expanded.len(), class))
+        });
+        rule_indices
+    }
+
+    /// The single best unconditional match; see [`Self::candidates`].
+    pub fn best_match(&self, normalized_path: &str) -> Option<RuleMatch> {
+        self.candidates(normalized_path)
+            .first()
+            .map(|&compiled_idx| RuleMatch { compiled_idx })
     }
 
     pub fn rule(&self, compiled_idx: u32) -> &super::PathRule {
@@ -113,6 +121,20 @@ impl ProfileEngine {
         let c = &self.rules[compiled_idx as usize];
         &self.profiles[c.profile_idx as usize]
     }
+}
+
+/// Collapse doubled separators (except a leading `//` for UNC paths).
+fn collapse_slashes(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut prev_slash = false;
+    for (i, c) in s.chars().enumerate() {
+        if c == '/' && prev_slash && i > 1 {
+            continue;
+        }
+        prev_slash = c == '/';
+        out.push(c);
+    }
+    out
 }
 
 /// Normalize a filesystem path for matching: forward slashes, no verbatim
@@ -197,5 +219,42 @@ paths:
         assert!(e
             .best_match(&normalize(r"C:\Users\test\Documents\notes.txt"))
             .is_none());
+    }
+
+    fn single_rule_engine(pattern: &str) -> ProfileEngine {
+        let yaml = format!(
+            r#"
+app: {{ name: "T", id: "t" }}
+paths:
+  - pattern: '{pattern}'
+    classification: safe
+    category: cache
+    description: "x"
+    confidence: verified
+"#
+        );
+        let profiles = parse_profiles(&[("t".into(), yaml)]).unwrap();
+        ProfileEngine::compile(profiles).unwrap()
+    }
+
+    /// Env values containing glob metacharacters must neither abort engine
+    /// compilation nor change match semantics.
+    #[test]
+    fn env_values_with_glob_metacharacters_are_escaped() {
+        std::env::set_var("DS_TEST_BRACKETS", r"C:\Data [backup] {x}");
+        let e = single_rule_engine("%DS_TEST_BRACKETS%/cache/**");
+        assert!(e.skipped_patterns.is_empty());
+        assert!(e
+            .best_match(&normalize(r"C:\Data [backup] {x}\cache\f.bin"))
+            .is_some());
+        assert!(e.best_match(&normalize(r"C:\Data x\cache\f.bin")).is_none());
+    }
+
+    /// Env values ending in a separator must not silently kill the rule.
+    #[test]
+    fn trailing_separator_env_values_still_match() {
+        std::env::set_var("DS_TEST_TRAIL", r"C:\jdk\");
+        let e = single_rule_engine("%DS_TEST_TRAIL%/lib/**");
+        assert!(e.best_match(&normalize(r"C:\jdk\lib\rt.jar")).is_some());
     }
 }

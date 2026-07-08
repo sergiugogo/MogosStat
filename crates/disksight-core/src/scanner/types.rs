@@ -8,7 +8,9 @@ use serde::Serialize;
 /// linear passes.
 #[derive(Debug, Clone, Serialize)]
 pub struct FileNode {
-    /// File name only (the root node holds the full display path instead).
+    /// File name only. Exception: the root node (index 0) holds the full
+    /// display path, purely as its UI label; path reconstruction uses
+    /// `ScanResult::root_path`, never this field.
     pub name: String,
     /// Index of the parent node in the arena; `None` for the root.
     pub parent: Option<u32>,
@@ -53,38 +55,31 @@ pub struct ScanResult {
 }
 
 impl ScanResult {
-    /// Reconstruct the full path of a node by walking the parent chain.
+    /// Reconstruct the full path of a node: `root_path` plus the name chain
+    /// below the root. Does not depend on the root node's `name` label.
     pub fn full_path(&self, idx: u32) -> String {
+        if idx == 0 {
+            return self.root_path.clone();
+        }
         let mut parts: Vec<&str> = Vec::new();
         let mut cur = Some(idx);
         while let Some(i) = cur {
+            if i == 0 {
+                break; // the root contributes root_path below
+            }
             let node = &self.nodes[i as usize];
             parts.push(&node.name);
             cur = node.parent;
         }
         parts.reverse();
-        let mut out = String::new();
-        for (i, part) in parts.iter().enumerate() {
-            if i > 0 && !out.ends_with(std::path::MAIN_SEPARATOR) {
+        let mut out = self.root_path.clone();
+        for part in parts {
+            if !out.ends_with(std::path::MAIN_SEPARATOR) {
                 out.push(std::path::MAIN_SEPARATOR);
             }
             out.push_str(part);
         }
         out
-    }
-
-    /// Direct children of a node, as arena indices.
-    pub fn children_of(&self, idx: u32) -> Vec<u32> {
-        // Children of `idx` all appear after it in DFS order; scanning the
-        // whole arena per call would be O(n), so callers that need repeated
-        // lookups should use `build_child_index` instead. This helper is fine
-        // for one-off queries.
-        self.nodes
-            .iter()
-            .enumerate()
-            .filter(|(_, n)| n.parent == Some(idx))
-            .map(|(i, _)| i as u32)
-            .collect()
     }
 
     /// Build a child adjacency list for the whole tree in one pass.

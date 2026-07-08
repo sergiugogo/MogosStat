@@ -83,4 +83,144 @@ paths:
         .unwrap();
     assert_eq!(blob.classification, Classification::Safe);
     assert_eq!(blob.app_name.as_deref(), Some("E2E App"));
+
+    // query_files filters over the whole arena.
+    let base_query = reports::FileQuery {
+        path_contains: None,
+        risk: reports::RiskFilter::All,
+        min_size: 0,
+        min_age_days: 0,
+        age_from_modified: false,
+        limit: 500,
+    };
+
+    let safe_only = reports::query_files(
+        &engine,
+        &result,
+        &classified,
+        &reports::FileQuery {
+            risk: reports::RiskFilter::Safe,
+            ..base_query.clone()
+        },
+    );
+    assert_eq!(safe_only.len(), 2);
+    assert!(safe_only.iter().all(|f| f.path.contains("cache")));
+
+    let unknown_only = reports::query_files(
+        &engine,
+        &result,
+        &classified,
+        &reports::FileQuery {
+            risk: reports::RiskFilter::Unknown,
+            ..base_query.clone()
+        },
+    );
+    assert_eq!(unknown_only.len(), 1);
+    assert!(unknown_only[0].path.ends_with("report.txt"));
+
+    let by_size = reports::query_files(
+        &engine,
+        &result,
+        &classified,
+        &reports::FileQuery {
+            min_size: 3000,
+            ..base_query.clone()
+        },
+    );
+    assert_eq!(by_size.len(), 2); // 4096 and 3072 byte files
+
+    // Files were just created, so a 30-day age floor excludes everything.
+    let old_only = reports::query_files(
+        &engine,
+        &result,
+        &classified,
+        &reports::FileQuery {
+            min_age_days: 30,
+            ..base_query.clone()
+        },
+    );
+    assert!(old_only.is_empty());
+
+    let by_name = reports::query_files(
+        &engine,
+        &result,
+        &classified,
+        &reports::FileQuery {
+            path_contains: Some("REPORT".into()),
+            ..base_query
+        },
+    );
+    assert_eq!(by_name.len(), 1, "path matching is case-insensitive");
+}
+
+/// Conditional rules: `requires_sibling` must anchor broad build-artifact
+/// globs to real projects and leave look-alike folders unclassified.
+#[test]
+fn requires_sibling_distinguishes_projects_from_lookalikes() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+
+    // A real project: node_modules next to package.json.
+    fs::create_dir_all(root.join("project/node_modules/lodash")).unwrap();
+    fs::write(root.join("project/package.json"), b"{}").unwrap();
+    fs::write(
+        root.join("project/node_modules/lodash/index.js"),
+        vec![0u8; 100],
+    )
+    .unwrap();
+
+    // A look-alike: an installed app shipping its own node_modules,
+    // with no package.json next to it.
+    fs::create_dir_all(root.join("installed-app/node_modules/dep")).unwrap();
+    fs::write(
+        root.join("installed-app/node_modules/dep/index.js"),
+        vec![0u8; 100],
+    )
+    .unwrap();
+
+    std::env::set_var("DS_COND_ROOT", root.to_string_lossy().to_string());
+    let yaml = r#"
+app: { name: "Node", id: "node-test" }
+paths:
+  - pattern: '%DS_COND_ROOT%/**/node_modules'
+    requires_sibling: 'package.json'
+    classification: caution
+    category: build
+    description: "project deps"
+    confidence: verified
+"#;
+    let engine =
+        ProfileEngine::compile(parser::parse_profiles(&[("n".into(), yaml.into())]).unwrap())
+            .unwrap();
+
+    let result = scan(root, &ScanOptions::default(), |_| {}).unwrap();
+    let classified = Classifier::classify(&engine, &result);
+
+    let find = |suffix: &str| -> u32 {
+        (0..result.nodes.len() as u32)
+            .find(|&i| result.full_path(i).ends_with(suffix))
+            .unwrap_or_else(|| panic!("node ending with {suffix} not found"))
+    };
+
+    // The real project's node_modules is classified (dir + inherited file).
+    let project_nm = find(&format!(
+        "project{0}node_modules",
+        std::path::MAIN_SEPARATOR
+    ));
+    assert!(!classified.is_unknown(project_nm));
+    assert_eq!(
+        classified.classification(&engine, project_nm),
+        Classification::Caution
+    );
+    let project_file = find(&format!("lodash{0}index.js", std::path::MAIN_SEPARATOR));
+    assert!(!classified.is_unknown(project_file));
+
+    // The look-alike stays unknown (kept): the condition failed.
+    let app_nm = find(&format!(
+        "installed-app{0}node_modules",
+        std::path::MAIN_SEPARATOR
+    ));
+    assert!(classified.is_unknown(app_nm));
+    let app_file = find(&format!("dep{0}index.js", std::path::MAIN_SEPARATOR));
+    assert!(classified.is_unknown(app_file));
 }

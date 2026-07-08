@@ -1,7 +1,7 @@
 //! Maps every scanned node to an app-profile rule (or to the "unknown ->
 //! keep" default mandated by the safety rules).
 
-use crate::profiles::{matcher::normalize, Classification, ProfileEngine};
+use crate::profiles::{matcher::normalize, Classification, PathRule, ProfileEngine};
 use crate::scanner::types::ScanResult;
 
 #[derive(Debug, Clone, Copy)]
@@ -54,13 +54,27 @@ impl Classifier {
                     let parent_path = dir_paths[p as usize]
                         .as_deref()
                         .expect("parent is a directory seen earlier in DFS order");
-                    format!("{parent_path}/{}", node.name)
+                    // Drive roots normalize to "C:/" (trailing slash kept);
+                    // joining must not produce "C://Users", which literal-
+                    // separator globs would never match.
+                    if parent_path.ends_with('/') {
+                        format!("{parent_path}{}", node.name)
+                    } else {
+                        format!("{parent_path}/{}", node.name)
+                    }
                 }
             };
 
-            matches[i] = match engine.best_match(&path) {
-                Some(m) => Some(MatchInfo {
-                    compiled_idx: m.compiled_idx,
+            // Best-preference rule whose conditions hold; conditional rules
+            // that fail their sibling/child check fall through to the next
+            // candidate (and ultimately to inheritance or unknown).
+            let direct = engine
+                .candidates(&path)
+                .into_iter()
+                .find(|&idx| conditions_ok(engine.rule(idx), &path));
+            matches[i] = match direct {
+                Some(compiled_idx) => Some(MatchInfo {
+                    compiled_idx,
                     inherited: false,
                 }),
                 None => node.parent.and_then(|p| {
@@ -78,6 +92,47 @@ impl Classifier {
 
         ClassifiedScan { matches }
     }
+}
+
+/// Evaluate a rule's context conditions against the live filesystem.
+/// Conditions are checked only for rules that declare them, and only on
+/// nodes whose glob already matched, so the extra syscalls are rare.
+fn conditions_ok(rule: &PathRule, node_path: &str) -> bool {
+    if let Some(sibling) = &rule.requires_sibling {
+        let Some(cut) = node_path.rfind('/') else {
+            return false;
+        };
+        if !dir_contains(&node_path[..cut], sibling) {
+            return false;
+        }
+    }
+    if let Some(child) = &rule.requires_child {
+        if !dir_contains(node_path, child) {
+            return false;
+        }
+    }
+    true
+}
+
+fn dir_contains(dir: &str, name_pattern: &str) -> bool {
+    let dir_os = dir.replace('/', std::path::MAIN_SEPARATOR_STR);
+    if !name_pattern.contains(['*', '?']) {
+        return std::path::Path::new(&dir_os).join(name_pattern).exists();
+    }
+    let Ok(glob) = globset::GlobBuilder::new(name_pattern)
+        .case_insensitive(true)
+        .build()
+    else {
+        return false;
+    };
+    let matcher = glob.compile_matcher();
+    std::fs::read_dir(&dir_os)
+        .map(|entries| {
+            entries
+                .flatten()
+                .any(|e| matcher.is_match(e.file_name().to_string_lossy().as_ref()))
+        })
+        .unwrap_or(false)
 }
 
 #[cfg(test)]
@@ -140,5 +195,39 @@ paths:
         // unknown file defaults to keep
         assert_eq!(classified.classification(&engine, 4), Classification::Keep);
         assert!(classified.is_unknown(4));
+    }
+
+    /// Regression test: scanning a drive root must not build "C://x" paths.
+    #[test]
+    fn classifies_children_of_a_drive_root() {
+        std::env::set_var("DS_TEST_DRIVE", "C:");
+        let yaml = r#"
+app: { name: "TestApp", id: "test-app" }
+paths:
+  - pattern: '%DS_TEST_DRIVE%/app/cache/**'
+    classification: safe
+    category: cache
+    description: "cache"
+    confidence: verified
+"#;
+        let engine =
+            ProfileEngine::compile(parse_profiles(&[("t".into(), yaml.into())]).unwrap()).unwrap();
+
+        // Root is the drive itself: name and root_path are "C:\".
+        let scan = ScanResult {
+            root_path: r"C:\".into(),
+            nodes: vec![
+                node(r"C:\", None, true, 0),
+                node("app", Some(0), true, 0),
+                node("cache", Some(1), true, 0),
+                node("blob.bin", Some(2), false, 10),
+            ],
+            issues: vec![],
+            duration_ms: 0,
+        };
+
+        let classified = Classifier::classify(&engine, &scan);
+        assert_eq!(classified.classification(&engine, 2), Classification::Safe);
+        assert_eq!(classified.classification(&engine, 3), Classification::Safe);
     }
 }

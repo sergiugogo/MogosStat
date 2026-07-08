@@ -8,9 +8,15 @@
 use std::path::Path;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use jwalk::WalkDir;
+use jwalk::WalkDirGeneric;
 
 use super::types::{FileNode, ScanError, ScanIssue, ScanProgress, ScanResult};
+
+/// Walker carrying per-entry metadata captured on the worker pool.
+/// jwalk's plain `DirEntry::metadata()` performs a fresh stat syscall, so
+/// calling it on the single consumer thread would serialize ~one syscall per
+/// file and dominate scan time; `process_read_dir` runs on rayon workers.
+type MetaWalk = WalkDirGeneric<((), Option<std::fs::Metadata>)>;
 
 const MAX_ISSUES: usize = 10_000;
 const PROGRESS_EVERY: u64 = 4_096;
@@ -36,13 +42,25 @@ pub fn scan<P: AsRef<Path>>(
         return Err(ScanError::NotFound(root.display().to_string()));
     }
     let started = Instant::now();
+    // Canonicalize before walking: it converts forward slashes and resolves
+    // '..' (both invalid inside a \\?\ verbatim path) and follows a junction
+    // or symlink root to its target so the walk starts on a real directory.
+    let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
     let display_root = strip_verbatim(&root.display().to_string());
-    let walk_root = to_long_path(root);
+    let walk_root = to_long_path(&root);
+    let root_is_dir = std::fs::metadata(&walk_root)
+        .map(|m| m.is_dir())
+        .unwrap_or(false);
 
-    let mut walk = WalkDir::new(&walk_root)
+    let mut walk = MetaWalk::new(&walk_root)
         .skip_hidden(false)
         .follow_links(opts.follow_links)
-        .sort(false);
+        .sort(false)
+        .process_read_dir(|_depth, _path, _state, children| {
+            for entry in children.iter_mut().flatten() {
+                entry.client_state = entry.metadata().ok();
+            }
+        });
     if opts.threads > 0 {
         walk = walk.parallelism(jwalk::Parallelism::RayonNewPool(opts.threads));
     }
@@ -56,7 +74,7 @@ pub fn scan<P: AsRef<Path>>(
     let mut last_dir = display_root.clone();
 
     for item in walk {
-        let entry = match item {
+        let mut entry = match item {
             Ok(e) => e,
             Err(e) => {
                 if issues.len() < MAX_ISSUES {
@@ -73,7 +91,10 @@ pub fn scan<P: AsRef<Path>>(
         };
 
         let depth = entry.depth();
-        let is_dir = entry.file_type().is_dir();
+        // A junction/symlink root reports a symlink file_type even though
+        // jwalk descends into it; treat it as the directory it resolves to
+        // so its children get a valid parent.
+        let is_dir = entry.file_type().is_dir() || (depth == 0 && root_is_dir);
         let is_symlink = entry.file_type().is_symlink() || entry.path_is_symlink();
 
         let name = if depth == 0 {
@@ -82,19 +103,22 @@ pub fn scan<P: AsRef<Path>>(
             entry.file_name().to_string_lossy().into_owned()
         };
 
-        let (size, modified, accessed, created, attributes) = match entry.metadata() {
-            Ok(md) => (
+        // Metadata was captured on the worker pool; the root entry (not part
+        // of any read_dir batch) falls back to a direct call.
+        let metadata = entry.client_state.take().or_else(|| entry.metadata().ok());
+        let (size, modified, accessed, created, attributes) = match metadata {
+            Some(md) => (
                 if md.is_dir() { 0 } else { md.len() },
                 to_unix(md.modified().ok()),
                 to_unix(md.accessed().ok()),
                 to_unix(md.created().ok()),
                 file_attributes(&md),
             ),
-            Err(e) => {
+            None => {
                 if issues.len() < MAX_ISSUES {
                     issues.push(ScanIssue {
                         path: strip_verbatim(&entry.path().display().to_string()),
-                        message: format!("metadata unavailable: {e}"),
+                        message: "metadata unavailable".into(),
                     });
                 }
                 (0, 0, 0, 0, 0)
@@ -105,8 +129,20 @@ pub fn scan<P: AsRef<Path>>(
             None
         } else {
             // jwalk can only yield an entry at depth d after its parent at
-            // depth d-1, so this lookup is always populated.
-            Some(parent_at_depth[depth - 1])
+            // depth d-1. Guard anyway: if the parent was skipped (e.g. an
+            // unreadable or oddly-typed root), record an issue over panicking.
+            match parent_at_depth.get(depth - 1) {
+                Some(&p) => Some(p),
+                None => {
+                    if issues.len() < MAX_ISSUES {
+                        issues.push(ScanIssue {
+                            path: strip_verbatim(&entry.path().display().to_string()),
+                            message: "orphaned entry: parent directory was not scanned".into(),
+                        });
+                    }
+                    continue;
+                }
+            }
         };
 
         let idx = nodes.len() as u32;
@@ -163,10 +199,17 @@ pub fn scan<P: AsRef<Path>>(
     })
 }
 
+/// Unix seconds, signed: pre-1970 timestamps (e.g. zero FILETIME artifacts
+/// dated 1601) come back negative rather than collapsing into the 0
+/// "unavailable" sentinel, so age analysis still sees them as old.
 fn to_unix(t: Option<SystemTime>) -> i64 {
-    t.and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0)
+    match t {
+        None => 0,
+        Some(t) => match t.duration_since(UNIX_EPOCH) {
+            Ok(d) => d.as_secs() as i64,
+            Err(e) => -(e.duration().as_secs() as i64),
+        },
+    }
 }
 
 #[cfg(windows)]

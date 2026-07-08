@@ -110,6 +110,18 @@ fn substitute_vars(rule: &PathRule, vars: &BTreeMap<String, String>) -> PathRule
 /// Unknown variables leave the pattern unexpandable, the caller skips such
 /// rules on this machine rather than matching a literal `%VAR%` path.
 pub fn expand_env(pattern: &str) -> Option<String> {
+    expand_env_inner(pattern, false)
+}
+
+/// Like [`expand_env`] but glob-escapes each substituted value, for use when
+/// the result is compiled as a glob pattern. Without this, a real path
+/// containing `[`, `]`, `{`, `}`, `*` or `?` (e.g. a user directory named
+/// `Data [backup]`) would corrupt the pattern or abort compilation entirely.
+pub fn expand_env_glob(pattern: &str) -> Option<String> {
+    expand_env_inner(pattern, true)
+}
+
+fn expand_env_inner(pattern: &str, glob_escape: bool) -> Option<String> {
     let mut out = String::with_capacity(pattern.len());
     let mut rest = pattern;
     while let Some(start) = rest.find('%') {
@@ -123,7 +135,11 @@ pub fn expand_env(pattern: &str) -> Option<String> {
         };
         let var_name = &after[..end];
         let value = lookup_env(var_name)?;
-        out.push_str(&value);
+        if glob_escape {
+            out.push_str(&globset::escape(&value));
+        } else {
+            out.push_str(&value);
+        }
         rest = &after[end + 1..];
     }
     out.push_str(rest);

@@ -9,7 +9,11 @@ pub mod analyzer;
 pub mod profiles;
 pub mod scanner;
 
-pub use analyzer::classifier::{ClassifiedScan, Classifier, MatchInfo};
-pub use profiles::{Classification, Confidence, PathRule, Profile, ProfileEngine};
-pub use scanner::types::{FileNode, ScanError, ScanProgress, ScanResult};
+// Root re-exports are limited to what external consumers (CLI, Tauri shell)
+// actually import; everything else lives at its module path only, so each
+// type has exactly one canonical import.
+pub use analyzer::classifier::{ClassifiedScan, Classifier};
+pub use profiles::ProfileEngine;
+pub use scanner::last_access_times_reliable;
+pub use scanner::types::ScanResult;
 pub use scanner::walker::{scan, ScanOptions};

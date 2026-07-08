@@ -69,6 +69,18 @@ pub struct PathRule {
     /// Glob pattern, `/`-separated, supporting `%ENV%` variables and, in
     /// templates, `${VAR}` placeholders filled in by inheritors.
     pub pattern: String,
+    /// The rule only applies when the matched node's PARENT directory
+    /// contains an entry with this name (simple `*`/`?` globs allowed).
+    /// Makes broad patterns context-aware: `**/node_modules` with
+    /// `requires_sibling: package.json` only fires next to a real project,
+    /// never inside an installed app's internals.
+    #[serde(default)]
+    pub requires_sibling: Option<String>,
+    /// The rule only applies when the matched directory itself contains an
+    /// entry with this name, e.g. `**/.venv` with `requires_child:
+    /// pyvenv.cfg`.
+    #[serde(default)]
+    pub requires_child: Option<String>,
     pub classification: Classification,
     pub category: RuleCategory,
     pub description: String,
