@@ -1,6 +1,60 @@
 # Changelog
 
-## 0.1.0 (unreleased) - Phase 1: read-only analyzer
+## 0.2.0 (unreleased)
+
+Hardening pass (no known open findings):
+
+- Scanner: file metadata is now read on the worker pool instead of one
+  serialized syscall per entry on the consumer thread (major scan speedup).
+- query_files no longer allocates per node during text search (incremental
+  dir paths + reused buffer + allocation-free case-insensitive matching).
+- Treemap child lists are pre-sorted once at scan time; navigation no longer
+  clones and re-sorts per click.
+- App detection now checks running processes (Tauri and CLI), so apps
+  installed to custom locations are still detected; `detection.processes`
+  in profiles is no longer dead config.
+- A strict Content-Security-Policy replaces `csp: null`.
+- `full_path` no longer depends on the root node's name label; dead code
+  removed (`children_of`, unused root re-exports, `get_top_files` command).
+- NodeDetails and the CSV export serialize enums through serde, so all
+  surfaces agree on category/confidence strings; CSV exports in the same
+  second no longer overwrite each other.
+- Files tab: query failures are shown instead of a silent empty table; the
+  truncation notice only appears on real truncation; risk/age dropdowns
+  apply instantly (only the text filter is debounced); the age column
+  shows and sorts by the same timestamp the filter uses.
+- Navigation fetches node details once per drill (previously twice) and
+  loads the treemap in parallel; Open in Explorer failures are surfaced.
+- The profile validation suite now enforces context conditions on all
+  location-independent (`**/`) glob rules.
+
+- Conditional profile rules: `requires_sibling` / `requires_child` anchor
+  broad globs to real context, so `**/node_modules` only fires next to a
+  `package.json`, `**/target` next to a `Cargo.toml`, `**/bin` and `**/obj`
+  next to a .NET project file, and `**/.venv` only when it contains
+  `pyvenv.cfg`. Look-alike folders inside installed apps stay unknown/kept.
+- SQLite persistence (`%LOCALAPPDATA%\DiskSight\disksight.db`): every scan
+  is recorded; the summary strip shows the size delta vs the previous scan
+  of the same root; `get_scan_history` IPC command and a settings store lay
+  the groundwork for trending (F12).
+- Fixed: scanning a drive root (`C:\`) classified nothing due to a
+  double-slash in path construction; scanning a junction/symlink root
+  panicked; forward-slash or `..` paths silently returned an empty scan;
+  env values containing glob metacharacters aborted profile compilation;
+  env values with trailing separators silently disabled rules.
+- Fixed: unknown files displayed a red "Keep" badge in the Files tab; stale
+  file rows could reference the wrong scan after a rescan; failed scans
+  wiped the previous results from the UI; Open in Explorer broke on paths
+  ending in a backslash; heavy IPC commands ran on the main thread and
+  could freeze the window; pre-1970 timestamps were invisible to age
+  queries.
+- Profile database safety: Outlook's Secure Temp folder (inside INetCache)
+  is now protected as keep; Spotify's Data folder is caution with an honest
+  offline-downloads warning; Firefox `places.sqlite` upgraded to keep to
+  match Chromium bookmark protection; the %TEMP% rule no longer claims
+  unimplemented in-use skipping.
+
+## 0.1.0 - Phase 1: read-only analyzer
 
 - Parallel filesystem scanner (jwalk): flat DFS arena, long-path support,
   symlink/junction detection without double counting, graceful handling of

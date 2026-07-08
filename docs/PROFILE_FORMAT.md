@@ -51,6 +51,32 @@ paths:
 - Files matching no rule at all are classified **keep** ("unknown"). This is a
   hard safety rule.
 
+## Conditional rules
+
+Broad patterns like `**/node_modules` would also match folders inside
+installed applications, where the advice "reinstall with npm" is wrong. A
+rule can therefore require filesystem context before it applies:
+
+```yaml
+- pattern: '**/node_modules'
+  requires_sibling: 'package.json'   # parent dir must contain this entry
+  ...
+- pattern: '**/.venv'
+  requires_child: 'pyvenv.cfg'       # matched dir must contain this entry
+  ...
+```
+
+- `requires_sibling`: the matched node's parent directory must contain an
+  entry with this name. Simple `*`/`?` globs are allowed (e.g. `*.*proj`).
+- `requires_child`: the matched directory itself must contain the entry.
+- When the condition fails, the rule is skipped and the next-best matching
+  rule (or the unknown-keep default) applies. Conditions are checked against
+  the live filesystem at classification time.
+
+Every pattern that starts with `**/` must declare a condition unless its
+directory name is distinctive (`.git`, `__pycache__`); the validation suite
+enforces this (`broad_wildcard_rules_declare_context_conditions`).
+
 ## Templates and inheritance
 
 Families of apps that share a layout (Chromium browsers, Electron apps) use a

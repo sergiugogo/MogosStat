@@ -24,6 +24,7 @@
 │   scanner/   jwalk parallel walk → flat DFS arena  │
 │   profiles/  YAML parse → env expand → GlobSet     │
 │   analyzer/  classifier + summary/recommendations  │
+│   db.rs      SQLite scan history + settings        │
 └────────────────────────────────────────────────────┘
 ```
 
