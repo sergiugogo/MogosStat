@@ -55,6 +55,26 @@ CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS quarantine_batches (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    label TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER,
+    scan_root TEXT
+);
+CREATE TABLE IF NOT EXISTS quarantine_items (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    batch_id INTEGER NOT NULL REFERENCES quarantine_batches(id),
+    original_path TEXT NOT NULL,
+    quarantine_path TEXT NOT NULL,
+    size INTEGER NOT NULL,
+    is_dir INTEGER NOT NULL,
+    mtime INTEGER,
+    state TEXT NOT NULL,
+    error TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_qitems_batch ON quarantine_items(batch_id);
+CREATE INDEX IF NOT EXISTS idx_qitems_state ON quarantine_items(state);
 ";
 
 impl Db {
@@ -165,6 +185,179 @@ impl Db {
             rusqlite::params![key, value],
         )?;
         Ok(())
+    }
+}
+
+/// A quarantine batch: one cleanup action, restorable as a unit.
+#[derive(Debug, Clone, Serialize)]
+pub struct QuarantineBatch {
+    pub id: i64,
+    pub label: String,
+    pub created_at: i64,
+    /// Unix seconds after which auto-purge may remove the batch;
+    /// None = manual purge only.
+    pub expires_at: Option<i64>,
+    pub scan_root: Option<String>,
+}
+
+/// One moved path inside a batch. `state` is one of the constants in
+/// `cleaner::quarantine` (quarantined / restored / purged / failed).
+#[derive(Debug, Clone, Serialize)]
+pub struct QuarantineItem {
+    pub id: i64,
+    pub batch_id: i64,
+    pub original_path: String,
+    pub quarantine_path: String,
+    pub size: i64,
+    pub is_dir: bool,
+    pub mtime: Option<i64>,
+    pub state: String,
+    pub error: Option<String>,
+}
+
+impl Db {
+    pub fn create_quarantine_batch(
+        &self,
+        label: &str,
+        created_at: i64,
+        expires_at: Option<i64>,
+        scan_root: Option<&str>,
+    ) -> Result<i64, DbError> {
+        self.conn.execute(
+            "INSERT INTO quarantine_batches (label, created_at, expires_at, scan_root)
+             VALUES (?1, ?2, ?3, ?4)",
+            rusqlite::params![label, created_at, expires_at, scan_root],
+        )?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn insert_quarantine_item(
+        &self,
+        batch_id: i64,
+        original_path: &str,
+        quarantine_path: &str,
+        size: i64,
+        is_dir: bool,
+        mtime: Option<i64>,
+        state: &str,
+        error: Option<&str>,
+    ) -> Result<i64, DbError> {
+        self.conn.execute(
+            "INSERT INTO quarantine_items
+             (batch_id, original_path, quarantine_path, size, is_dir, mtime, state, error)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            rusqlite::params![
+                batch_id,
+                original_path,
+                quarantine_path,
+                size,
+                is_dir,
+                mtime,
+                state,
+                error
+            ],
+        )?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
+    pub fn set_quarantine_item_state(
+        &self,
+        item_id: i64,
+        state: &str,
+        error: Option<&str>,
+    ) -> Result<(), DbError> {
+        self.conn.execute(
+            "UPDATE quarantine_items SET state = ?2, error = ?3 WHERE id = ?1",
+            rusqlite::params![item_id, state, error],
+        )?;
+        Ok(())
+    }
+
+    pub fn quarantine_batches(&self) -> Result<Vec<QuarantineBatch>, DbError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, label, created_at, expires_at, scan_root
+             FROM quarantine_batches ORDER BY created_at DESC",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok(QuarantineBatch {
+                id: row.get(0)?,
+                label: row.get(1)?,
+                created_at: row.get(2)?,
+                expires_at: row.get(3)?,
+                scan_root: row.get(4)?,
+            })
+        })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(Into::into)
+    }
+
+    fn map_item(row: &rusqlite::Row<'_>) -> rusqlite::Result<QuarantineItem> {
+        Ok(QuarantineItem {
+            id: row.get(0)?,
+            batch_id: row.get(1)?,
+            original_path: row.get(2)?,
+            quarantine_path: row.get(3)?,
+            size: row.get(4)?,
+            is_dir: row.get::<_, i64>(5)? != 0,
+            mtime: row.get(6)?,
+            state: row.get(7)?,
+            error: row.get(8)?,
+        })
+    }
+
+    const ITEM_COLS: &'static str =
+        "id, batch_id, original_path, quarantine_path, size, is_dir, mtime, state, error";
+
+    pub fn quarantine_items_of_batch(&self, batch_id: i64) -> Result<Vec<QuarantineItem>, DbError> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {} FROM quarantine_items WHERE batch_id = ?1 ORDER BY id",
+            Self::ITEM_COLS
+        ))?;
+        let rows = stmt.query_map(rusqlite::params![batch_id], Self::map_item)?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(Into::into)
+    }
+
+    pub fn quarantine_items_by_ids(&self, ids: &[i64]) -> Result<Vec<QuarantineItem>, DbError> {
+        let mut out = Vec::new();
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {} FROM quarantine_items WHERE id = ?1",
+            Self::ITEM_COLS
+        ))?;
+        for &id in ids {
+            if let Some(item) = stmt
+                .query_map(rusqlite::params![id], Self::map_item)?
+                .next()
+                .transpose()?
+            {
+                out.push(item);
+            }
+        }
+        Ok(out)
+    }
+
+    /// Items still on disk in quarantine whose batch has expired.
+    pub fn expired_quarantine_items(&self, now: i64) -> Result<Vec<QuarantineItem>, DbError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT i.id, i.batch_id, i.original_path, i.quarantine_path, i.size,
+                    i.is_dir, i.mtime, i.state, i.error
+             FROM quarantine_items i
+             JOIN quarantine_batches b ON b.id = i.batch_id
+             WHERE i.state = 'quarantined' AND b.expires_at IS NOT NULL AND b.expires_at < ?1",
+        )?;
+        let rows = stmt.query_map(rusqlite::params![now], Self::map_item)?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(Into::into)
+    }
+
+    /// Bytes currently held in quarantine (not yet purged or restored).
+    pub fn quarantine_pending_total(&self) -> Result<i64, DbError> {
+        Ok(self.conn.query_row(
+            "SELECT COALESCE(SUM(size), 0) FROM quarantine_items WHERE state = 'quarantined'",
+            [],
+            |row| row.get(0),
+        )?)
     }
 }
 
