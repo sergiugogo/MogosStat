@@ -11,6 +11,7 @@ serde_yaml = { workspace = true }
 thiserror = { workspace = true }
 jwalk = { workspace = true }
 globset = { workspace = true }
+rusqlite = { version = "0.32", features = ["bundled"] }
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.55"

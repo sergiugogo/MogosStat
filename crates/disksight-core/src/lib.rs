@@ -6,6 +6,7 @@
 //! can be exercised from the CLI and from tests.
 
 pub mod analyzer;
+pub mod db;
 pub mod profiles;
 pub mod scanner;
 
