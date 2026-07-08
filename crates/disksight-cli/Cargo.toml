@@ -13,3 +13,4 @@ disksight-core = { path = "../disksight-core" }
 anyhow = { workspace = true }
 serde_json = { workspace = true }
 clap = { version = "4", features = ["derive"] }
+sysinfo = "0.33"

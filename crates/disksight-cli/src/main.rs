@@ -84,7 +84,14 @@ fn cmd_profiles(dir: Option<PathBuf>) -> Result<()> {
     let dir = profiles_dir(dir);
     let profiles = parser::load_profiles_dir(&dir)
         .with_context(|| format!("loading profiles from {}", dir.display()))?;
-    let detections = detector::detect_all(&profiles);
+    let mut sys = sysinfo::System::new();
+    sys.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
+    let running: std::collections::HashSet<String> = sys
+        .processes()
+        .values()
+        .map(|p| p.name().to_string_lossy().to_lowercase())
+        .collect();
+    let detections = detector::detect_all_with_processes(&profiles, Some(&running));
     println!(
         "{} profiles loaded from {}\n",
         profiles.len(),
