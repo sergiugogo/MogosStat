@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.3.0 (unreleased) - Phase 2: safe cleanup
+
+- Quarantine engine: "Clean" moves files into a per-volume quarantine
+  folder (instant same-volume renames; verified copy fallback across
+  volumes) and records every item in the manifest database. Nothing is
+  permanently deleted until the grace period (default 7 days, configurable
+  to 14/30/manual) expires or the user purges explicitly.
+- Restore puts batches or items back exactly where they were and never
+  overwrites a file that reappeared at the original location.
+- Hard-rule guard: system locations (System32, WinSxS, Boot, System Volume
+  Information), quarantine folders, and DiskSight's own directory are
+  structurally refused; locked files are skipped and reported.
+- Clean buttons on safe recommendation cards (caution requires an inline
+  confirmation); the command layer refuses keep and unknown nodes.
+- Quarantine tab: pending-space banner, per-batch restore and permanent
+  delete, grace-period setting, manual purge of expired batches; expired
+  batches auto-purge on launch with a visible notice.
+
 ## 0.2.0 (unreleased)
 
 Hardening pass (no known open findings):

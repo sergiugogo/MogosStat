@@ -24,7 +24,8 @@
 │   scanner/   jwalk parallel walk → flat DFS arena  │
 │   profiles/  YAML parse → env expand → GlobSet     │
 │   analyzer/  classifier + summary/recommendations  │
-│   db.rs      SQLite scan history + settings        │
+│   cleaner/   quarantine, restore, purge + guard    │
+│   db.rs      SQLite history, settings, manifest    │
 └────────────────────────────────────────────────────┘
 ```
 
@@ -76,11 +77,21 @@ summary) and stored as `Arc<AnalyzedScan>` in Tauri-managed state. All reads
 immutable snapshot, so the UI never blocks. Scan progress streams over the
 `scan-progress` event channel (throttled to every 4096 entries).
 
+### Quarantine (Phase 2)
+
+"Delete" renames paths into `<drive>:\DiskSight\Quarantine\<batch>\<mirrored
+path>` and records them in the manifest tables. Same-volume renames are
+instant and never touch file bytes; the rare cross-volume fallback (mount
+points) copies with size verification before removing the source. Each
+cleanup is a batch (restorable as a unit); grace-period expiry is checked on
+launch only. `cleaner/forbidden.rs` unconditionally refuses system
+locations, and the command layer refuses keep/unknown nodes, so the only
+reachable delete path starts from an explicit user action on a safe or
+caution group. Quarantined data still occupies disk until purged; the UI
+says so rather than pretending space was freed.
+
 ## Phase roadmap hooks
 
-- **Phase 2 (quarantine + cleanup):** new `cleaner/` module in core; the
-  recommendation groups already carry `top_nodes` (the roots of matched
-  subtrees), which are exactly the move targets.
 - **Phase 3 (duplicates, age):** operate on the same arena; timestamps are
   already collected.
 - **Phase 4 (MFT):** implement `scanner/mft.rs` returning the same
