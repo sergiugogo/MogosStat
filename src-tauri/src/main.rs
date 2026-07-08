@@ -29,17 +29,33 @@ fn load_engine() -> ProfileEngine {
     ProfileEngine::compile(profiles).expect("bundled profiles must compile")
 }
 
+fn open_db() -> Option<disksight_core::db::Db> {
+    let dir = std::env::var("LOCALAPPDATA").ok()?;
+    let path = std::path::PathBuf::from(dir)
+        .join("DiskSight")
+        .join("disksight.db");
+    match disksight_core::db::Db::open(&path) {
+        Ok(db) => Some(db),
+        Err(e) => {
+            eprintln!("scan history unavailable: {e}");
+            None
+        }
+    }
+}
+
 fn main() {
     let engine = load_engine();
     tauri::Builder::default()
-        .manage(state::AppState::new(engine))
+        .manage(state::AppState::new(engine, open_db()))
         .invoke_handler(tauri::generate_handler![
             commands::list_drives,
             commands::start_scan,
             commands::get_treemap,
             commands::get_node_details,
             commands::get_recommendations,
-            commands::get_top_files,
+            commands::query_files,
+            commands::get_scan_history,
+            commands::access_times_reliable,
             commands::get_apps,
             commands::export_csv,
             commands::open_in_explorer,

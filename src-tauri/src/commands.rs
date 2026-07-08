@@ -2,8 +2,8 @@
 
 use std::sync::Arc;
 
-use disksight_core::analyzer::reports::{self, RecommendationGroup, Summary, TopFile};
-use disksight_core::profiles::{detector, Classification};
+use disksight_core::analyzer::reports::{self, FileQuery, RecommendationGroup, Summary, TopFile};
+use disksight_core::profiles::{detector, Classification, Confidence, RuleCategory};
 use disksight_core::{scan, Classifier, ScanOptions};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
@@ -45,6 +45,10 @@ pub async fn start_scan(
         }
         *scanning = true;
     }
+    let started_at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
 
     let engine = state.engine.clone();
     let emitter = app.clone();
@@ -54,7 +58,10 @@ pub async fn start_scan(
         })
         .map_err(|e| e.to_string())?;
         let classified = Classifier::classify(&engine, &result);
-        let children = result.build_child_index();
+        let mut children = result.build_child_index();
+        for kids in &mut children {
+            kids.sort_by_key(|&k| std::cmp::Reverse(result.nodes[k as usize].size));
+        }
         let summary = reports::summarize(&engine, &result, &classified);
         Ok::<_, String>((
             AnalyzedScan {
@@ -65,14 +72,44 @@ pub async fn start_scan(
             summary,
         ))
     })
-    .await
-    .map_err(|e| e.to_string())?;
+    .await;
 
+    // Store the result while the scanning flag is still held so a second
+    // scan admitted after the flag drops can never interleave with this
+    // one's final write; then release the flag on every path, including a
+    // panic in the scan thread (the join error) - otherwise later scans
+    // would be rejected with "already running" until the app restarts.
+    let final_result = outcome
+        .map_err(|e| e.to_string())
+        .and_then(|inner| inner)
+        .map(|(analyzed, summary)| {
+            *state.scan.lock().unwrap() = Some(Arc::new(analyzed));
+            if let Some(db) = &state.db {
+                if let Err(e) = db.lock().unwrap().record_scan(&summary, started_at) {
+                    eprintln!("failed to record scan history: {e}");
+                }
+            }
+            let _ = app.emit("scan-complete", &summary);
+            summary
+        });
     *state.scanning.lock().unwrap() = false;
-    let (analyzed, summary) = outcome?;
-    *state.scan.lock().unwrap() = Some(Arc::new(analyzed));
-    let _ = app.emit("scan-complete", &summary);
-    Ok(summary)
+    final_result
+}
+
+/// Recorded scan history, newest first, optionally for one root path.
+#[tauri::command]
+pub fn get_scan_history(
+    root: Option<String>,
+    limit: usize,
+    state: State<'_, AppState>,
+) -> Result<Vec<disksight_core::db::ScanRecord>, String> {
+    let Some(db) = &state.db else {
+        return Ok(Vec::new());
+    };
+    db.lock()
+        .unwrap()
+        .history(root.as_deref(), limit.clamp(1, 500))
+        .map_err(|e| e.to_string())
 }
 
 #[derive(Serialize)]
@@ -91,25 +128,34 @@ pub struct TreemapNode {
 
 /// Nested treemap data for a subtree, `max_depth` levels deep, keeping at
 /// most `max_children` largest children per directory.
+///
+/// Async so the whole-arena walk runs off the main thread; a synchronous
+/// command would freeze the window on large scans (Tauri v2 runs sync
+/// commands on the main thread).
 #[tauri::command]
-pub fn get_treemap(
+pub async fn get_treemap(
     node: Option<u32>,
     max_depth: u32,
     max_children: usize,
     state: State<'_, AppState>,
 ) -> Result<TreemapNode, String> {
     let analyzed = state.current()?;
+    let engine = state.engine.clone();
     let root = node.unwrap_or(0);
     if root as usize >= analyzed.result.nodes.len() {
         return Err("invalid node id".into());
     }
-    Ok(build_treemap(
-        &analyzed,
-        &state.engine,
-        root,
-        max_depth,
-        max_children.clamp(1, 500),
-    ))
+    tauri::async_runtime::spawn_blocking(move || {
+        build_treemap(
+            &analyzed,
+            &engine,
+            root,
+            max_depth,
+            max_children.clamp(1, 500),
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 fn build_treemap(
@@ -130,9 +176,9 @@ fn build_treemap(
     let mut children = Vec::new();
     let mut other_size = 0u64;
     if node.is_dir && depth > 0 {
-        let mut kid_ids: Vec<u32> = analyzed.children[idx as usize].clone();
-        kid_ids.sort_by_key(|&k| std::cmp::Reverse(analyzed.result.nodes[k as usize].size));
-        for (i, kid) in kid_ids.into_iter().enumerate() {
+        // The child index is pre-sorted by size descending at scan time,
+        // so no clone or sort per navigation.
+        for (i, &kid) in analyzed.children[idx as usize].iter().enumerate() {
             if i < max_children {
                 children.push(build_treemap(
                     analyzed,
@@ -176,12 +222,14 @@ pub struct NodeDetails {
     pub inherited: bool,
     pub app_name: Option<String>,
     pub app_id: Option<String>,
-    pub category: Option<String>,
+    /// Serialized through serde (kebab-case), matching RecommendationGroup,
+    /// so both IPC surfaces speak one encoding.
+    pub category: Option<RuleCategory>,
     pub description: Option<String>,
     pub consequences: Option<String>,
     pub regeneration: Option<String>,
     pub typical_size: Option<String>,
-    pub confidence: Option<String>,
+    pub confidence: Option<Confidence>,
     pub source: Option<String>,
     /// Ancestor chain (id, name) from root to this node, for breadcrumbs.
     pub ancestors: Vec<(u32, String)>,
@@ -229,36 +277,50 @@ pub fn get_node_details(node: u32, state: State<'_, AppState>) -> Result<NodeDet
         inherited: m.map(|mi| mi.inherited).unwrap_or(false),
         app_name: profile.map(|p| p.app.name.clone()),
         app_id: profile.map(|p| p.app.id.clone()),
-        category: rule.map(|r| format!("{:?}", r.category).to_lowercase()),
+        category: rule.map(|r| r.category),
         description: rule.map(|r| r.description.clone()),
         consequences: rule.and_then(|r| r.consequences.clone()),
         regeneration: rule.and_then(|r| r.regeneration.clone()),
         typical_size: rule.and_then(|r| r.typical_size.clone()),
-        confidence: rule.map(|r| format!("{:?}", r.confidence).to_lowercase()),
+        confidence: rule.map(|r| r.confidence),
         source: rule.and_then(|r| r.source.clone()),
         ancestors,
     })
 }
 
 #[tauri::command]
-pub fn get_recommendations(state: State<'_, AppState>) -> Result<Vec<RecommendationGroup>, String> {
+pub async fn get_recommendations(
+    state: State<'_, AppState>,
+) -> Result<Vec<RecommendationGroup>, String> {
     let analyzed = state.current()?;
-    Ok(reports::recommendation_groups(
-        &state.engine,
-        &analyzed.result,
-        &analyzed.classified,
-    ))
+    let engine = state.engine.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        reports::recommendation_groups(&engine, &analyzed.result, &analyzed.classified)
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
+/// Filtered file listing over the entire scan, not just the biggest N.
 #[tauri::command]
-pub fn get_top_files(limit: usize, state: State<'_, AppState>) -> Result<Vec<TopFile>, String> {
+pub async fn query_files(
+    query: FileQuery,
+    state: State<'_, AppState>,
+) -> Result<Vec<TopFile>, String> {
     let analyzed = state.current()?;
-    Ok(reports::top_files(
-        &state.engine,
-        &analyzed.result,
-        &analyzed.classified,
-        limit.clamp(1, 5000),
-    ))
+    let engine = state.engine.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        reports::query_files(&engine, &analyzed.result, &analyzed.classified, &query)
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// Whether last-access timestamps are trustworthy on this machine. When
+/// false the UI ages files by modified time and says so.
+#[tauri::command]
+pub fn access_times_reliable() -> bool {
+    disksight_core::last_access_times_reliable()
 }
 
 #[derive(Serialize)]
@@ -272,35 +334,61 @@ pub struct AppInfo {
     pub rule_count: usize,
 }
 
+/// Async: detection touches the registry, the filesystem, and a process
+/// snapshot, none of which belongs on the main thread.
 #[tauri::command]
-pub fn get_apps(state: State<'_, AppState>) -> Vec<AppInfo> {
-    state
-        .engine
-        .profiles
-        .iter()
-        .map(|p| {
-            let det = detector::detect(p);
-            AppInfo {
-                id: p.app.id.clone(),
-                name: p.app.name.clone(),
-                category: p.app.category.clone(),
-                description: p.app.description.clone(),
-                website: p.app.website.clone(),
-                installed: det.installed,
-                rule_count: p.paths.len(),
-            }
-        })
+pub async fn get_apps(state: State<'_, AppState>) -> Result<Vec<AppInfo>, String> {
+    let engine = state.engine.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let running = running_process_names();
+        engine
+            .profiles
+            .iter()
+            .map(|p| {
+                let det = detector::detect_with_processes(p, Some(&running));
+                AppInfo {
+                    id: p.app.id.clone(),
+                    name: p.app.name.clone(),
+                    category: p.app.category.clone(),
+                    description: p.app.description.clone(),
+                    website: p.app.website.clone(),
+                    installed: det.installed,
+                    rule_count: p.paths.len(),
+                }
+            })
+            .collect()
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// Lowercase executable names of all running processes.
+fn running_process_names() -> std::collections::HashSet<String> {
+    let mut sys = sysinfo::System::new();
+    sys.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
+    sys.processes()
+        .values()
+        .map(|p| p.name().to_string_lossy().to_lowercase())
         .collect()
 }
 
 /// Export the full classified file list as CSV into the user's Downloads
-/// folder. Returns the path of the written file.
+/// folder. Returns the path of the written file. Async + spawn_blocking so
+/// a multi-million-row export never freezes the window.
 #[tauri::command]
-pub fn export_csv(state: State<'_, AppState>) -> Result<String, String> {
-    use std::io::Write;
-
+pub async fn export_csv(state: State<'_, AppState>) -> Result<String, String> {
     let analyzed = state.current()?;
-    let engine = &state.engine;
+    let engine = state.engine.clone();
+    tauri::async_runtime::spawn_blocking(move || write_csv(&analyzed, &engine))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+fn write_csv(
+    analyzed: &AnalyzedScan,
+    engine: &disksight_core::ProfileEngine,
+) -> Result<String, String> {
+    use std::io::Write;
 
     let downloads = std::env::var("USERPROFILE")
         .map(|home| std::path::PathBuf::from(home).join("Downloads"))
@@ -311,10 +399,19 @@ pub fn export_csv(state: State<'_, AppState>) -> Result<String, String> {
         std::env::temp_dir()
     };
     let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
-    let out_path = dir.join(format!("disksight-{stamp}.csv"));
+    let mut out_path = dir.join(format!("disksight-{stamp}.csv"));
+    // Two exports within the same second must not overwrite each other.
+    let mut n = 1;
+    while out_path.exists() {
+        out_path = dir.join(format!("disksight-{stamp}-{n}.csv"));
+        n += 1;
+    }
 
     let file = std::fs::File::create(&out_path).map_err(|e| e.to_string())?;
     let mut w = std::io::BufWriter::new(file);
+    // UTF-8 BOM so Excel decodes non-ASCII paths correctly.
+    w.write_all(&[0xEF, 0xBB, 0xBF])
+        .map_err(|e| e.to_string())?;
     writeln!(
         w,
         "path,size_bytes,classification,app,category,created,modified,accessed"
@@ -331,9 +428,9 @@ pub fn export_csv(state: State<'_, AppState>) -> Result<String, String> {
             Some(mi) => {
                 let rule = engine.rule(mi.compiled_idx);
                 (
-                    format!("{:?}", rule.classification).to_lowercase(),
+                    enum_str(&rule.classification),
                     engine.profile_of(mi.compiled_idx).app.name.clone(),
-                    format!("{:?}", rule.category).to_lowercase(),
+                    enum_str(&rule.category),
                 )
             }
             None => ("unknown".to_string(), String::new(), String::new()),
@@ -354,6 +451,15 @@ pub fn export_csv(state: State<'_, AppState>) -> Result<String, String> {
     }
     w.flush().map_err(|e| e.to_string())?;
     Ok(out_path.display().to_string())
+}
+
+/// Serialize a unit enum through serde, so CSV and IPC always agree on the
+/// string form (lowercase/kebab-case per the type's serde attributes).
+fn enum_str<T: Serialize>(value: &T) -> String {
+    serde_json::to_value(value)
+        .ok()
+        .and_then(|v| v.as_str().map(str::to_string))
+        .unwrap_or_default()
 }
 
 fn csv_escape(field: &str) -> String {
@@ -380,9 +486,29 @@ pub fn open_in_explorer(path: String) -> Result<(), String> {
     if !std::path::Path::new(&path).exists() {
         return Err("path no longer exists".into());
     }
-    std::process::Command::new("explorer")
-        .arg(format!("/select,{path}"))
-        .spawn()
-        .map_err(|e| e.to_string())?;
+    let mut cmd = std::process::Command::new("explorer");
+    #[cfg(windows)]
+    {
+        // The path must be quoted inside the /select argument or Explorer
+        // splits it at commas; raw_arg bypasses std's own quoting, which
+        // would otherwise wrap the whole argument in another pair of quotes.
+        use std::os::windows::process::CommandExt;
+        // Double any trailing backslashes so they don't escape the closing
+        // quote (2n backslashes before a quote parse as n literal ones).
+        let trailing = path.len() - path.trim_end_matches('\\').len();
+        let quoted = format!("\"{}{}\"", path, "\\".repeat(trailing));
+        if std::path::Path::new(&path).parent().is_none() {
+            // Drive roots have no parent window to /select them in; open
+            // the drive itself instead.
+            cmd.raw_arg(quoted);
+        } else {
+            cmd.raw_arg(format!("/select,{quoted}"));
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        cmd.arg(format!("/select,{path}"));
+    }
+    cmd.spawn().map_err(|e| e.to_string())?;
     Ok(())
 }
