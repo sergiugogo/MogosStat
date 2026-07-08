@@ -57,7 +57,7 @@ export interface NodeDetails {
   consequences: string | null;
   regeneration: string | null;
   typical_size: string | null;
-  confidence: string | null;
+  confidence: "verified" | "community" | "inferred" | null;
   source: string | null;
   ancestors: [number, string][];
 }
@@ -84,9 +84,35 @@ export interface TopFile {
   path: string;
   size: number;
   classification: Classification;
+  /** True when no profile rule matched; shown as "Unknown (kept)". */
+  unknown: boolean;
   app_name: string | null;
   accessed: number;
   modified: number;
+}
+
+export type RiskFilter = "all" | "safe" | "caution" | "keep" | "unknown";
+
+export interface FileQuery {
+  path_contains: string | null;
+  risk: RiskFilter;
+  min_size: number;
+  min_age_days: number;
+  age_from_modified: boolean;
+  limit: number;
+}
+
+export interface ScanRecord {
+  id: number;
+  root_path: string;
+  started_at: number;
+  duration_ms: number;
+  total_size: number;
+  total_files: number;
+  safe_size: number;
+  caution_size: number;
+  keep_size: number;
+  unknown_size: number;
 }
 
 export interface AppInfo {

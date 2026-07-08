@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import type { NodeDetails } from "../types";
 import { api } from "../api";
 import { formatBytes, formatCount, formatDate, riskColor, riskLabel } from "../format";
@@ -8,6 +9,8 @@ interface Props {
 }
 
 export default function DetailPanel({ details, onNavigate }: Props) {
+  const [actionError, setActionError] = useState<string | null>(null);
+  useEffect(() => setActionError(null), [details]);
   if (!details) {
     return (
       <div className="detail">
@@ -97,7 +100,12 @@ export default function DetailPanel({ details, onNavigate }: Props) {
       </dl>
 
       <div className="actions">
-        <button className="ghost" onClick={() => api.openInExplorer(details.path)}>
+        <button
+          className="ghost"
+          onClick={() =>
+            api.openInExplorer(details.path).catch((e) => setActionError(String(e)))
+          }
+        >
           Open in Explorer
         </button>
         {details.is_dir && (
@@ -106,6 +114,11 @@ export default function DetailPanel({ details, onNavigate }: Props) {
           </button>
         )}
       </div>
+      {actionError && (
+        <div style={{ color: "var(--keep)", fontSize: 12, marginTop: 8 }}>
+          ⚠ {actionError}
+        </div>
+      )}
     </div>
   );
 }

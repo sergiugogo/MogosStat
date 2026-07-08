@@ -7,8 +7,8 @@ import type {
   NodeDetails,
   RecommendationGroup,
   ScanProgress,
+  ScanRecord,
   Summary,
-  TopFile,
   TreemapNode,
 } from "./types";
 import { formatBytes, formatCount, RISK_COLORS } from "./format";
@@ -33,7 +33,9 @@ export default function App() {
   const [breadcrumb, setBreadcrumb] = useState<[number, string][]>([]);
   const [details, setDetails] = useState<NodeDetails | null>(null);
   const [recommendations, setRecommendations] = useState<RecommendationGroup[]>([]);
-  const [topFiles, setTopFiles] = useState<TopFile[]>([]);
+  const [scanKey, setScanKey] = useState(0);
+  const [reliableAccess, setReliableAccess] = useState(true);
+  const [previousScan, setPreviousScan] = useState<ScanRecord | null>(null);
   const [apps, setApps] = useState<AppInfo[]>([]);
 
   useEffect(() => {
@@ -42,6 +44,7 @@ export default function App() {
       if (d.length > 0) setPath(d[0].path);
     });
     api.getApps().then(setApps);
+    api.accessTimesReliable().then(setReliableAccess);
     const unlisten = listen<ScanProgress>("scan-progress", (e) => {
       setProgress(e.payload);
     });
@@ -51,14 +54,21 @@ export default function App() {
   }, []);
 
   const loadTreemap = useCallback(async (node: number | null) => {
-    const tm = await api.getTreemap(node, 2, 60);
-    setTreemapRoot(tm);
     if (node === null) {
+      const tm = await api.getTreemap(null, 2, 60);
+      setTreemapRoot(tm);
       setBreadcrumb([[tm.id, tm.name]]);
-    } else {
-      const d = await api.getNodeDetails(node);
-      setBreadcrumb([...d.ancestors, [d.id, d.name]]);
+      return;
     }
+    // One details fetch serves the breadcrumb AND the detail panel; the
+    // treemap loads in parallel rather than sequentially.
+    const [tm, d] = await Promise.all([
+      api.getTreemap(node, 2, 60),
+      api.getNodeDetails(node),
+    ]);
+    setTreemapRoot(tm);
+    setDetails(d);
+    setBreadcrumb([...d.ancestors, [d.id, d.name]]);
   }, []);
 
   async function startScan() {
@@ -66,19 +76,23 @@ export default function App() {
     setScanning(true);
     setError(null);
     setProgress(null);
-    setSummary(null);
-    setTreemapRoot(null);
-    setDetails(null);
     try {
       const s = await api.startScan(path);
+      // The backend swapped in the new scan the moment startScan resolved;
+      // bump scanKey immediately so the Files tab refetches instead of
+      // serving stale node ids against the new arena. On failure the old
+      // scan stays valid on both sides, so nothing is cleared.
       setSummary(s);
+      setScanKey((k) => k + 1);
+      setDetails(null);
+      // The scan just recorded is history[0]; the one before it (if any)
+      // gives the "vs last scan" delta.
+      api
+        .getScanHistory(s.root_path, 2)
+        .then((h) => setPreviousScan(h.length > 1 ? h[1] : null))
+        .catch(() => setPreviousScan(null));
       await loadTreemap(null);
-      const [recs, top] = await Promise.all([
-        api.getRecommendations(),
-        api.getTopFiles(500),
-      ]);
-      setRecommendations(recs);
-      setTopFiles(top);
+      setRecommendations(await api.getRecommendations());
     } catch (e) {
       setError(String(e));
     } finally {
@@ -88,26 +102,33 @@ export default function App() {
   }
 
   const inspect = useCallback(async (id: number) => {
-    const d = await api.getNodeDetails(id);
-    setDetails(d);
+    try {
+      setDetails(await api.getNodeDetails(id));
+    } catch (e) {
+      setError(String(e));
+    }
   }, []);
 
   const drill = useCallback(
-    async (id: number) => {
-      await loadTreemap(id);
-      await inspect(id);
-    },
-    [loadTreemap, inspect],
+    (id: number) => loadTreemap(id).catch((e) => setError(String(e))),
+    [loadTreemap],
   );
 
   const inspectAndShowTreemap = useCallback(
     async (id: number) => {
-      const d = await api.getNodeDetails(id);
-      setDetails(d);
-      await loadTreemap(d.is_dir ? d.id : (d.ancestors.at(-1)?.[0] ?? null));
-      setTab("treemap");
+      try {
+        const d = await api.getNodeDetails(id);
+        setDetails(d);
+        const target = d.is_dir ? d.id : (d.ancestors.at(-1)?.[0] ?? null);
+        const tm = await api.getTreemap(target, 2, 60);
+        setTreemapRoot(tm);
+        setBreadcrumb(d.is_dir ? [...d.ancestors, [d.id, d.name]] : d.ancestors);
+        setTab("treemap");
+      } catch (e) {
+        setError(String(e));
+      }
     },
-    [loadTreemap],
+    [],
   );
 
   return (
@@ -173,6 +194,15 @@ export default function App() {
             <span className="dot" style={{ background: RISK_COLORS.unknown }} />
             unknown (kept): <b>{formatBytes(summary.unknown_size)}</b>
           </div>
+          {previousScan && (
+            <div className="stat" title={`previous scan: ${formatBytes(previousScan.total_size)} on ${new Date(previousScan.started_at * 1000).toLocaleDateString()}`}>
+              {summary.total_size >= previousScan.total_size ? "▲" : "▼"}{" "}
+              <b>
+                {formatBytes(Math.abs(summary.total_size - previousScan.total_size))}
+              </b>{" "}
+              vs last scan
+            </div>
+          )}
           <div className="stat" style={{ color: "var(--text-dim)" }}>
             scanned in {(summary.duration_ms / 1000).toFixed(1)}s
             {summary.issue_count > 0 ? ` · ${summary.issue_count} unreadable` : ""}
@@ -246,7 +276,13 @@ export default function App() {
                 </p>
               </div>
             ))}
-          {tab === "files" && <TopFiles files={topFiles} onSelect={inspect} />}
+          {tab === "files" && (
+            <TopFiles
+              scanKey={scanKey}
+              reliableAccess={reliableAccess}
+              onSelect={inspect}
+            />
+          )}
           {tab === "recommendations" && (
             <Recommendations
               groups={recommendations}
