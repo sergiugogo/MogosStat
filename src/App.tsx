@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { api } from "./api";
 import type {
   AppInfo,
+  AppUsage,
   DriveInfo,
   NodeDetails,
   RecommendationGroup,
@@ -18,8 +19,17 @@ import Recommendations from "./components/Recommendations";
 import TopFiles from "./components/TopFiles";
 import AppsView from "./components/AppsView";
 import Quarantine from "./components/Quarantine";
+import QuickClean from "./components/QuickClean";
+import Duplicates from "./components/Duplicates";
 
-type Tab = "treemap" | "files" | "recommendations" | "quarantine" | "apps";
+type Tab =
+  | "treemap"
+  | "quickclean"
+  | "files"
+  | "recommendations"
+  | "duplicates"
+  | "quarantine"
+  | "apps";
 
 export default function App() {
   const [drives, setDrives] = useState<DriveInfo[]>([]);
@@ -39,6 +49,7 @@ export default function App() {
   const [reliableAccess, setReliableAccess] = useState(true);
   const [previousScan, setPreviousScan] = useState<ScanRecord | null>(null);
   const [apps, setApps] = useState<AppInfo[]>([]);
+  const [usage, setUsage] = useState<Record<string, AppUsage>>({});
 
   useEffect(() => {
     api.listDrives().then((d) => {
@@ -47,6 +58,10 @@ export default function App() {
     });
     api.getApps().then(setApps);
     api.accessTimesReliable().then(setReliableAccess);
+    api
+      .getSettingValue("app_usage")
+      .then((v) => v && setUsage(JSON.parse(v) as Record<string, AppUsage>))
+      .catch(() => undefined);
     // The one sanctioned automatic deletion: purge quarantine batches whose
     // grace period has passed, and tell the user what happened.
     api.purgeExpiredQuarantine().then((s) => {
@@ -112,6 +127,21 @@ export default function App() {
       setProgress(null);
     }
   }
+
+  const changeUsage = useCallback(
+    (appId: string, value: AppUsage | null) => {
+      setUsage((current) => {
+        const next = { ...current };
+        if (value === null) delete next[appId];
+        else next[appId] = value;
+        api
+          .setSettingValue("app_usage", JSON.stringify(next))
+          .catch((e) => setError(String(e)));
+        return next;
+      });
+    },
+    [],
+  );
 
   const inspect = useCallback(async (id: number) => {
     try {
@@ -241,8 +271,10 @@ export default function App() {
         {(
           [
             ["treemap", "Treemap"],
+            ["quickclean", "Quick Clean"],
             ["files", "Largest Files"],
             ["recommendations", "Recommendations"],
+            ["duplicates", "Duplicates"],
             ["quarantine", "Quarantine"],
             ["apps", "Apps"],
           ] as [Tab, string][]
@@ -296,17 +328,34 @@ export default function App() {
               onSelect={inspect}
             />
           )}
+          {tab === "quickclean" && (
+            <QuickClean
+              groups={recommendations}
+              apps={apps}
+              onRescan={startScan}
+            />
+          )}
           {tab === "recommendations" && (
             <Recommendations
               groups={recommendations}
+              apps={apps}
+              usage={usage}
               onInspect={inspectAndShowTreemap}
               onRescan={startScan}
             />
           )}
+          {tab === "duplicates" && <Duplicates hasScan={summary !== null} />}
           {tab === "quarantine" && <Quarantine />}
-          {tab === "apps" && <AppsView apps={apps} />}
+          {tab === "apps" && (
+            <AppsView
+              apps={apps}
+              groups={recommendations}
+              usage={usage}
+              onUsageChange={changeUsage}
+            />
+          )}
         </div>
-        {tab !== "apps" && tab !== "quarantine" && (
+        {(tab === "treemap" || tab === "files" || tab === "recommendations") && (
           <div className="sidebar">
             <DetailPanel details={details} onNavigate={drill} />
           </div>

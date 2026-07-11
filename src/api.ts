@@ -3,6 +3,7 @@ import type {
   AppInfo,
   CleanReport,
   DriveInfo,
+  DuplicateSet,
   FileQuery,
   ItemOutcome,
   NodeDetails,
@@ -35,6 +36,12 @@ export const api = {
     invoke<ItemOutcome[]>("purge_quarantine", { itemIds }),
   purgeExpiredQuarantine: () => invoke<PurgeSummary>("purge_expired_quarantine"),
   setGraceDays: (days: number) => invoke<void>("set_grace_days", { days }),
+  findDuplicates: (minSize: number) =>
+    invoke<DuplicateSet[]>("find_duplicates", { minSize }),
+  getSettingValue: (key: string) =>
+    invoke<string | null>("get_setting_value", { key }),
+  setSettingValue: (key: string, value: string) =>
+    invoke<void>("set_setting_value", { key, value }),
   getApps: () => invoke<AppInfo[]>("get_apps"),
   exportCsv: () => invoke<string>("export_csv"),
   openInExplorer: (path: string) => invoke<void>("open_in_explorer", { path }),

@@ -23,6 +23,7 @@ export default function TopFiles({ scanKey, reliableAccess, onSelect }: Props) {
   const [asc, setAsc] = useState(false);
   const [risk, setRisk] = useState<RiskFilter>("all");
   const [minAgeDays, setMinAgeDays] = useState(0);
+  const [minSize, setMinSize] = useState(0);
   const [query, setQuery] = useState("");
   // Only the text input is debounced; dropdown changes fetch immediately.
   const [debouncedQuery, setDebouncedQuery] = useState("");
@@ -43,7 +44,7 @@ export default function TopFiles({ scanKey, reliableAccess, onSelect }: Props) {
       .queryFiles({
         path_contains: debouncedQuery || null,
         risk,
-        min_size: 0,
+        min_size: minSize,
         min_age_days: minAgeDays,
         age_from_modified: !reliableAccess,
         // One extra row distinguishes "exactly PAGE matches" from truncation.
@@ -61,7 +62,7 @@ export default function TopFiles({ scanKey, reliableAccess, onSelect }: Props) {
     return () => {
       stale = true;
     };
-  }, [scanKey, risk, minAgeDays, debouncedQuery, reliableAccess]);
+  }, [scanKey, risk, minAgeDays, minSize, debouncedQuery, reliableAccess]);
 
   const visible = useMemo(() => {
     return [...files].sort((a, b) => {
@@ -108,6 +109,13 @@ export default function TopFiles({ scanKey, reliableAccess, onSelect }: Props) {
           <option value="caution">Review first</option>
           <option value="keep">Keep</option>
           <option value="unknown">Unknown</option>
+        </select>
+        Larger than:
+        <select value={minSize} onChange={(e) => setMinSize(Number(e.target.value))}>
+          <option value={0}>Any size</option>
+          <option value={100 * 1024 * 1024}>100 MB</option>
+          <option value={500 * 1024 * 1024}>500 MB</option>
+          <option value={1024 * 1024 * 1024}>1 GB</option>
         </select>
         Not {reliableAccess ? "accessed" : "modified"} in:
         <select value={minAgeDays} onChange={(e) => setMinAgeDays(Number(e.target.value))}>

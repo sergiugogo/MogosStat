@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { TreemapNode } from "../types";
-import { formatBytes, riskColor, riskLabel } from "../format";
+import { formatBytes, formatDate, riskColor, riskLabel, RISK_COLORS } from "../format";
 import { squarify, type LayoutRect } from "../lib/squarify";
 
 type Rect = LayoutRect<TreemapNode>;
+type ColorMode = "risk" | "age";
 
 interface Props {
   root: TreemapNode;
@@ -13,6 +14,26 @@ interface Props {
 
 const HEADER = 16; // px reserved for a directory label at depth 1
 const PAD = 2;
+
+/** Cool (recently used) to warm (untouched for years). */
+const AGE_STOPS: [number, string, string][] = [
+  [7, "#2563eb", "<1w"],
+  [30, "#3b82f6", "<1m"],
+  [90, "#2fa872", "<3m"],
+  [180, "#d9a13b", "<6m"],
+  [365, "#e07b39", "<1y"],
+  [730, "#c25450", "<2y"],
+  [Infinity, "#8f2f2f", "2y+"],
+];
+
+function ageColor(ageTs: number): string {
+  if (ageTs === 0) return RISK_COLORS.unknown;
+  const days = (Date.now() / 1000 - ageTs) / 86400;
+  for (const [limit, color] of AGE_STOPS) {
+    if (days < limit) return color;
+  }
+  return AGE_STOPS[AGE_STOPS.length - 1][1];
+}
 
 /** Placeholder node for children too small or too numerous to render. */
 function otherNode(size: number): TreemapNode {
@@ -24,6 +45,7 @@ function otherNode(size: number): TreemapNode {
     file_count: 0,
     classification: null,
     unknown: true,
+    age_ts: 0,
     children: [],
     other_size: 0,
   };
@@ -33,7 +55,16 @@ export default function Treemap({ root, onDrill, onSelect }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const rectsRef = useRef<Rect[]>([]);
+  const [mode, setMode] = useState<ColorMode>("risk");
   const [hover, setHover] = useState<{ x: number; y: number; node: TreemapNode } | null>(null);
+
+  const colorOf = useCallback(
+    (node: TreemapNode) =>
+      mode === "risk"
+        ? riskColor(node.classification, node.unknown)
+        : ageColor(node.age_ts),
+    [mode],
+  );
 
   const draw = useCallback(() => {
     const canvas = canvasRef.current;
@@ -58,8 +89,7 @@ export default function Treemap({ root, onDrill, onSelect }: Props) {
     rectsRef.current = [...rects];
 
     for (const r of rects) {
-      const color = riskColor(r.item.classification, r.item.unknown);
-      drawBlock(ctx, r, color);
+      drawBlock(ctx, r, colorOf(r.item));
 
       // Nested second level for directories, inside a header band.
       if (r.item.is_dir && r.item.children.length > 0 && r.w > 60 && r.h > 44) {
@@ -74,12 +104,12 @@ export default function Treemap({ root, onDrill, onSelect }: Props) {
           kidTotal,
         );
         for (const k of inner) {
-          drawBlock(ctx, k, riskColor(k.item.classification, k.item.unknown), true);
+          drawBlock(ctx, k, colorOf(k.item), true);
         }
         rectsRef.current.push(...inner);
       }
     }
-  }, [root]);
+  }, [root, colorOf]);
 
   useEffect(() => {
     draw();
@@ -107,6 +137,19 @@ export default function Treemap({ root, onDrill, onSelect }: Props) {
 
   return (
     <div className="treemap-wrap" ref={wrapRef}>
+      <div className="treemap-toolbar">
+        Color by:
+        <select value={mode} onChange={(e) => setMode(e.target.value as ColorMode)}>
+          <option value="risk">Risk</option>
+          <option value="age">Age</option>
+        </select>
+        {mode === "age" &&
+          AGE_STOPS.map(([, color, label]) => (
+            <span key={label}>
+              <span className="dot" style={{ background: color }} /> {label}
+            </span>
+          ))}
+      </div>
       <canvas
         ref={canvasRef}
         onMouseMove={(e) => {
@@ -141,6 +184,9 @@ export default function Treemap({ root, onDrill, onSelect }: Props) {
           </div>
           <div className="t-dim">
             {riskLabel(hover.node.classification, hover.node.unknown)}
+            {mode === "age" && hover.node.age_ts !== 0
+              ? ` · last used ${formatDate(hover.node.age_ts)}`
+              : ""}
             {" · click to inspect"}
             {hover.node.is_dir ? " · double-click to open" : ""}
           </div>

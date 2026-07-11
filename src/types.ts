@@ -33,6 +33,8 @@ export interface TreemapNode {
   file_count: number;
   classification: Classification | null;
   unknown: boolean;
+  /** Age timestamp (unix seconds) for the age color mode; 0 = unknown. */
+  age_ts: number;
   children: TreemapNode[];
   other_size: number;
 }
@@ -114,6 +116,27 @@ export interface ScanRecord {
   keep_size: number;
   unknown_size: number;
 }
+
+export interface DuplicateFile {
+  node: number;
+  path: string;
+}
+
+export interface DuplicateSet {
+  size: number;
+  wasted: number;
+  sha256: string;
+  /** First entry is the suggested keeper. */
+  files: DuplicateFile[];
+}
+
+export interface DuplicateProgress {
+  hashed: number;
+  total: number;
+}
+
+/** Per-app usage declared by the user ("I use these apps", spec F5). */
+export type AppUsage = "using" | "unused";
 
 export interface SkippedPath {
   path: string;

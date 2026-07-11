@@ -1,10 +1,18 @@
 import { useMemo, useState } from "react";
 import { api } from "../api";
-import type { Classification, CleanReport, RecommendationGroup } from "../types";
+import type {
+  AppInfo,
+  AppUsage,
+  Classification,
+  CleanReport,
+  RecommendationGroup,
+} from "../types";
 import { formatBytes, formatCount, RISK_COLORS } from "../format";
 
 interface Props {
   groups: RecommendationGroup[];
+  apps: AppInfo[];
+  usage: Record<string, AppUsage>;
   onInspect: (nodeId: number) => void;
   /** Re-run the scan after a cleanup so sizes reflect reality again. */
   onRescan: () => void;
@@ -16,7 +24,17 @@ const LABELS: Record<Classification, string> = {
   keep: "Keep",
 };
 
-export default function Recommendations({ groups, onInspect, onRescan }: Props) {
+export default function Recommendations({
+  groups,
+  apps,
+  usage,
+  onInspect,
+  onRescan,
+}: Props) {
+  const installed = useMemo(
+    () => new Map(apps.map((a) => [a.id, a.installed])),
+    [apps],
+  );
   const [filter, setFilter] = useState<Classification | "all">("all");
   const [cleaning, setCleaning] = useState(false);
   /** Group key awaiting caution-confirmation. */
@@ -119,6 +137,16 @@ export default function Recommendations({ groups, onInspect, onRescan }: Props) 
                 {LABELS[g.classification]}
               </span>
               <span className="confidence">{g.confidence}</span>
+              {installed.get(g.app_id) === false && (
+                <span className="badge" style={{ background: "#7c5cbf" }}>
+                  orphaned: app not installed
+                </span>
+              )}
+              {usage[g.app_id] === "unused" && (
+                <span className="badge" style={{ background: "var(--unknown)" }}>
+                  you marked this app unused
+                </span>
+              )}
               <span className="rec-size">{formatBytes(g.total_size)}</span>
             </div>
             <div className="rec-desc">{g.description}</div>
