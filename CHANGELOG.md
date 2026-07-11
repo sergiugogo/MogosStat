@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.4.0 (unreleased) - Phase 2 completion + Phase 3: advanced analysis
+
+- Quick Clean panel (spec F6): safe recommendation groups folded into
+  one-click categories (Browser Caches, Temp Files, IDE & Tool Caches,
+  Package Manager Caches, Build Artifacts, Logs, ...) with per-category
+  cleaning and a confirmed "Clean All Safe" button; everything still goes
+  through quarantine.
+- Per-app cache wipe from the Apps tab.
+- Duplicate file finder (spec F9): size grouping, head+tail sampling, then
+  parallel SHA-256 confirmation; results ranked by wasted bytes with a
+  suggested keeper per set (copies in Downloads/Temp sort last); system
+  and Program Files locations excluded; live hashing progress.
+- Age analysis (spec F11): treemap gains an age color mode (cool = recent,
+  warm = untouched for years) with a legend, honoring the machine's
+  last-access reliability.
+- Largest-files view gains a minimum-size quick filter (spec F10).
+- Orphaned app data: recommendation groups from apps that are no longer
+  installed are badged (spec F7).
+- "I use these apps" (spec F5, minimal): per-app usage selector persisted
+  in settings; data from apps you marked unused is badged in
+  recommendations.
+
 ## 0.3.0 (unreleased) - Phase 2: safe cleanup
 
 - Quarantine engine: "Clean" moves files into a per-volume quarantine

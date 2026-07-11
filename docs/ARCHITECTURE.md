@@ -90,9 +90,19 @@ reachable delete path starts from an explicit user action on a safe or
 caution group. Quarantined data still occupies disk until purged; the UI
 says so rather than pretending space was freed.
 
+### Duplicates (Phase 3)
+
+`analyzer/duplicates.rs` finds confirmed duplicates in three narrowing
+phases (size buckets, head+tail 4 KiB samples, full SHA-256) so almost no
+file is fully read; hashing runs on the rayon pool with progress callbacks.
+Sets rank by wasted bytes and order copies so the suggested keeper comes
+first. The Quick Clean buckets (`src/lib/quickclean.ts`) are a pure
+frontend fold over the recommendation groups: same engine, same quarantine
+path, no new deletion surface.
+
 ## Phase roadmap hooks
 
-- **Phase 3 (duplicates, age):** operate on the same arena; timestamps are
-  already collected.
 - **Phase 4 (MFT):** implement `scanner/mft.rs` returning the same
   `ScanResult`; fall back to the walker when not elevated or non-NTFS.
+- **Phase 4 (trending):** scan history is already recorded per root; the
+  charts and "days until full" prediction build on it.
