@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use disksight_core::analyzer::duplicates::{self, DuplicateOptions, DuplicateSet};
 use disksight_core::analyzer::reports::{self, FileQuery, RecommendationGroup, Summary, TopFile};
 use disksight_core::cleaner::quarantine::{
     self as quarantine, BatchView, CleanReport, CleanRequest, ItemOutcome, PurgeSummary,
@@ -125,6 +126,9 @@ pub struct TreemapNode {
     pub file_count: u64,
     pub classification: Option<Classification>,
     pub unknown: bool,
+    /// Age timestamp for the age color mode: last-access when the machine
+    /// tracks it reliably, otherwise modified time. 0 = unknown.
+    pub age_ts: i64,
     pub children: Vec<TreemapNode>,
     /// Bytes of children too small (or too many) to render individually.
     pub other_size: u64,
@@ -149,6 +153,7 @@ pub async fn get_treemap(
     if root as usize >= analyzed.result.nodes.len() {
         return Err("invalid node id".into());
     }
+    let use_access = disksight_core::last_access_times_reliable();
     tauri::async_runtime::spawn_blocking(move || {
         build_treemap(
             &analyzed,
@@ -156,6 +161,7 @@ pub async fn get_treemap(
             root,
             max_depth,
             max_children.clamp(1, 500),
+            use_access,
         )
     })
     .await
@@ -168,6 +174,7 @@ fn build_treemap(
     idx: u32,
     depth: u32,
     max_children: usize,
+    use_access: bool,
 ) -> TreemapNode {
     let node = &analyzed.result.nodes[idx as usize];
     let unknown = analyzed.classified.is_unknown(idx);
@@ -175,6 +182,18 @@ fn build_treemap(
         None
     } else {
         Some(analyzed.classified.classification(engine, idx))
+    };
+    let age_ts = {
+        let preferred = if use_access {
+            node.accessed
+        } else {
+            node.modified
+        };
+        if preferred != 0 {
+            preferred
+        } else {
+            node.modified
+        }
     };
 
     let mut children = Vec::new();
@@ -190,6 +209,7 @@ fn build_treemap(
                     kid,
                     depth - 1,
                     max_children,
+                    use_access,
                 ));
             } else {
                 other_size += analyzed.result.nodes[kid as usize].size;
@@ -205,6 +225,7 @@ fn build_treemap(
         file_count: node.file_count,
         classification,
         unknown,
+        age_ts,
         children,
         other_size,
     }
@@ -618,6 +639,57 @@ pub async fn purge_expired_quarantine(state: State<'_, AppState>) -> Result<Purg
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// Confirmed duplicate sets across the whole scan, biggest waste first.
+/// Emits `dup-progress` events while hashing.
+#[tauri::command]
+pub async fn find_duplicates(
+    min_size: u64,
+    state: State<'_, AppState>,
+    app: AppHandle,
+) -> Result<Vec<DuplicateSet>, String> {
+    let analyzed = state.current()?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut sets = duplicates::find_duplicates(
+            &analyzed.result,
+            &DuplicateOptions {
+                min_size: min_size.max(1),
+            },
+            |p| {
+                let _ = app.emit("dup-progress", p);
+            },
+        );
+        sets.truncate(200);
+        sets
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn get_setting_value(
+    key: String,
+    state: State<'_, AppState>,
+) -> Result<Option<String>, String> {
+    let Some(db) = &state.db else {
+        return Ok(None);
+    };
+    db.lock()
+        .unwrap()
+        .get_setting(&key)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn set_setting_value(
+    key: String,
+    value: String,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let db = state.db()?;
+    let db = db.lock().unwrap();
+    db.set_setting(&key, &value).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
