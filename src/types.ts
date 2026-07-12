@@ -115,6 +115,8 @@ export interface ScanRecord {
   caution_size: number;
   keep_size: number;
   unknown_size: number;
+  free_space: number | null;
+  total_space: number | null;
 }
 
 export interface DuplicateFile {

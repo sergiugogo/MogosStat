@@ -14,6 +14,8 @@ interface Props {
 export default function AppsView({ apps, groups, usage, onUsageChange }: Props) {
   const [messages, setMessages] = useState<Record<string, string>>({});
   const [cleaning, setCleaning] = useState(false);
+  const [updateStatus, setUpdateStatus] = useState<string | null>(null);
+  const [updating, setUpdating] = useState(false);
 
   /** Safe cache bytes and clean targets per app, from the current scan. */
   const safeByApp = useMemo(() => {
@@ -54,7 +56,28 @@ export default function AppsView({ apps, groups, usage, onUsageChange }: Props) 
     (a, b) => Number(b.installed) - Number(a.installed) || a.name.localeCompare(b.name),
   );
   return (
-    <div className="apps-grid">
+    <>
+      <div className="filters">
+        {apps.length} app profiles loaded
+        <button
+          className="ghost"
+          disabled={updating}
+          onClick={async () => {
+            setUpdating(true);
+            try {
+              setUpdateStatus(await api.updateProfiles());
+            } catch (e) {
+              setUpdateStatus(`⚠ ${String(e)}`);
+            } finally {
+              setUpdating(false);
+            }
+          }}
+        >
+          {updating ? "Updating..." : "Update profile database"}
+        </button>
+        {updateStatus && <span>{updateStatus}</span>}
+      </div>
+      <div className="apps-grid">
       {sorted.map((a) => {
         const safe = safeByApp.get(a.id);
         return (
@@ -106,6 +129,7 @@ export default function AppsView({ apps, groups, usage, onUsageChange }: Props) 
           </div>
         );
       })}
-    </div>
+      </div>
+    </>
   );
 }

@@ -38,11 +38,14 @@ export const api = {
   setGraceDays: (days: number) => invoke<void>("set_grace_days", { days }),
   findDuplicates: (minSize: number) =>
     invoke<DuplicateSet[]>("find_duplicates", { minSize }),
+  updateProfiles: () => invoke<string>("update_profiles"),
   getSettingValue: (key: string) =>
     invoke<string | null>("get_setting_value", { key }),
   setSettingValue: (key: string, value: string) =>
     invoke<void>("set_setting_value", { key, value }),
   getApps: () => invoke<AppInfo[]>("get_apps"),
   exportCsv: () => invoke<string>("export_csv"),
+  exportJson: () => invoke<string>("export_json"),
+  exportHtml: () => invoke<string>("export_html"),
   openInExplorer: (path: string) => invoke<void>("open_in_explorer", { path }),
 };

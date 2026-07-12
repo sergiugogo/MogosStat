@@ -21,6 +21,7 @@ import AppsView from "./components/AppsView";
 import Quarantine from "./components/Quarantine";
 import QuickClean from "./components/QuickClean";
 import Duplicates from "./components/Duplicates";
+import Trending from "./components/Trending";
 
 type Tab =
   | "treemap"
@@ -28,6 +29,7 @@ type Tab =
   | "files"
   | "recommendations"
   | "duplicates"
+  | "trending"
   | "quarantine"
   | "apps";
 
@@ -249,20 +251,29 @@ export default function App() {
             scanned in {(summary.duration_ms / 1000).toFixed(1)}s
             {summary.issue_count > 0 ? ` · ${summary.issue_count} unreadable` : ""}
           </div>
-          <div className="stat" style={{ marginLeft: "auto" }}>
-            <button
-              className="ghost"
-              onClick={async () => {
-                try {
-                  const saved = await api.exportCsv();
-                  await api.openInExplorer(saved);
-                } catch (e) {
-                  setError(String(e));
-                }
-              }}
-            >
-              Export CSV
-            </button>
+          <div className="stat" style={{ marginLeft: "auto", gap: 6 }}>
+            Export:
+            {(
+              [
+                ["CSV", api.exportCsv],
+                ["JSON", api.exportJson],
+                ["Report", api.exportHtml],
+              ] as const
+            ).map(([label, exporter]) => (
+              <button
+                key={label}
+                className="ghost"
+                onClick={async () => {
+                  try {
+                    await api.openInExplorer(await exporter());
+                  } catch (e) {
+                    setError(String(e));
+                  }
+                }}
+              >
+                {label}
+              </button>
+            ))}
           </div>
         </div>
       )}
@@ -275,6 +286,7 @@ export default function App() {
             ["files", "Largest Files"],
             ["recommendations", "Recommendations"],
             ["duplicates", "Duplicates"],
+            ["trending", "Trending"],
             ["quarantine", "Quarantine"],
             ["apps", "Apps"],
           ] as [Tab, string][]
@@ -345,6 +357,9 @@ export default function App() {
             />
           )}
           {tab === "duplicates" && <Duplicates hasScan={summary !== null} />}
+          {tab === "trending" && (
+            <Trending currentRoot={summary?.root_path ?? null} />
+          )}
           {tab === "quarantine" && <Quarantine />}
           {tab === "apps" && (
             <AppsView
