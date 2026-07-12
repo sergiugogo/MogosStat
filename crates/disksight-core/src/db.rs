@@ -31,6 +31,10 @@ pub struct ScanRecord {
     pub caution_size: i64,
     pub keep_size: i64,
     pub unknown_size: i64,
+    /// Free/total bytes of the drive hosting the root, when known;
+    /// feeds the trending chart and days-until-full prediction.
+    pub free_space: Option<i64>,
+    pub total_space: Option<i64>,
 }
 
 pub struct Db {
@@ -87,6 +91,7 @@ impl Db {
         }
         let conn = Connection::open(path)?;
         conn.execute_batch(SCHEMA)?;
+        Self::migrate(&conn)?;
         Ok(Self { conn })
     }
 
@@ -94,15 +99,39 @@ impl Db {
     pub fn open_in_memory() -> Result<Self, DbError> {
         let conn = Connection::open_in_memory()?;
         conn.execute_batch(SCHEMA)?;
+        Self::migrate(&conn)?;
         Ok(Self { conn })
     }
 
+    /// Additive migrations for databases created by older versions.
+    /// ALTER TABLE ADD COLUMN fails when the column exists; that's fine.
+    fn migrate(conn: &Connection) -> Result<(), DbError> {
+        for statement in [
+            "ALTER TABLE scans ADD COLUMN free_space INTEGER",
+            "ALTER TABLE scans ADD COLUMN total_space INTEGER",
+        ] {
+            match conn.execute(statement, []) {
+                Ok(_) => {}
+                Err(e) if e.to_string().contains("duplicate column") => {}
+                Err(e) => return Err(e.into()),
+            }
+        }
+        Ok(())
+    }
+
     /// Record a completed scan; returns the new row id.
-    pub fn record_scan(&self, summary: &Summary, started_at: i64) -> Result<i64, DbError> {
+    pub fn record_scan(
+        &self,
+        summary: &Summary,
+        started_at: i64,
+        free_space: Option<i64>,
+        total_space: Option<i64>,
+    ) -> Result<i64, DbError> {
         self.conn.execute(
             "INSERT INTO scans (root_path, started_at, duration_ms, total_size, total_files,
-                                safe_size, caution_size, keep_size, unknown_size)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                                safe_size, caution_size, keep_size, unknown_size,
+                                free_space, total_space)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
             rusqlite::params![
                 summary.root_path,
                 started_at,
@@ -113,6 +142,8 @@ impl Db {
                 summary.caution_size as i64,
                 summary.keep_size as i64,
                 summary.unknown_size as i64,
+                free_space,
+                total_space,
             ],
         )?;
         Ok(self.conn.last_insert_rowid())
@@ -138,10 +169,13 @@ impl Db {
                 caution_size: row.get(7)?,
                 keep_size: row.get(8)?,
                 unknown_size: row.get(9)?,
+                free_space: row.get(10)?,
+                total_space: row.get(11)?,
             })
         };
         const COLS: &str = "id, root_path, started_at, duration_ms, total_size, total_files,
-                            safe_size, caution_size, keep_size, unknown_size";
+                            safe_size, caution_size, keep_size, unknown_size,
+                            free_space, total_space";
         match root_path {
             Some(root) => {
                 let mut stmt = self.conn.prepare(&format!(
@@ -383,11 +417,21 @@ mod tests {
     #[test]
     fn records_and_lists_history_per_root() {
         let db = Db::open_in_memory().unwrap();
-        db.record_scan(&summary(r"C:\", 1000, 100), 1_700_000_000)
-            .unwrap();
-        db.record_scan(&summary(r"C:\", 1200, 150), 1_700_100_000)
-            .unwrap();
-        db.record_scan(&summary(r"D:\data", 500, 0), 1_700_200_000)
+        db.record_scan(
+            &summary(r"C:\", 1000, 100),
+            1_700_000_000,
+            Some(9000),
+            Some(10000),
+        )
+        .unwrap();
+        db.record_scan(
+            &summary(r"C:\", 1200, 150),
+            1_700_100_000,
+            Some(8800),
+            Some(10000),
+        )
+        .unwrap();
+        db.record_scan(&summary(r"D:\data", 500, 0), 1_700_200_000, None, None)
             .unwrap();
 
         let all = db.history(None, 10).unwrap();
@@ -398,6 +442,7 @@ mod tests {
         let c = db.history(Some(r"c:\"), 10).unwrap();
         assert_eq!(c.len(), 2);
         assert_eq!(c[0].total_size, 1200);
+        assert_eq!(c[0].free_space, Some(8800));
         assert_eq!(c[1].total_size, 1000);
     }
 

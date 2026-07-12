@@ -96,6 +96,36 @@ pub fn load_profiles_dir<P: AsRef<Path>>(dir: P) -> Result<Vec<Profile>, Profile
     parse_profiles(&sources)
 }
 
+/// Cheap app-id extraction, used to layer override profiles over embedded
+/// ones without resolving the whole set twice.
+pub fn peek_app_id(yaml: &str) -> Option<String> {
+    serde_yaml::from_str::<Profile>(yaml).ok().map(|p| p.app.id)
+}
+
+/// Layer override sources over a base set: an override whose app id matches
+/// a base profile replaces it, new ids are appended. Sources that fail to
+/// parse stay untouched here; `parse_profiles` reports them properly later.
+pub fn layer_sources(
+    base: &[(String, String)],
+    overrides: &[(String, String)],
+) -> Vec<(String, String)> {
+    let override_ids: std::collections::HashSet<String> = overrides
+        .iter()
+        .filter_map(|(_, text)| peek_app_id(text))
+        .collect();
+    let mut out: Vec<(String, String)> = base
+        .iter()
+        .filter(|(_, text)| {
+            peek_app_id(text)
+                .map(|id| !override_ids.contains(&id))
+                .unwrap_or(true)
+        })
+        .cloned()
+        .collect();
+    out.extend(overrides.iter().cloned());
+    out
+}
+
 fn substitute_vars(rule: &PathRule, vars: &BTreeMap<String, String>) -> PathRule {
     let mut out = rule.clone();
     for (key, value) in vars {
