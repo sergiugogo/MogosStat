@@ -7,7 +7,7 @@ use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 use disksight_core::analyzer::reports;
 use disksight_core::profiles::{detector, parser, Classification, ProfileEngine};
-use disksight_core::{scan, Classifier, ScanOptions};
+use disksight_core::{scan_auto, Classifier, ScanOptions};
 
 #[derive(Parser)]
 #[command(
@@ -38,6 +38,9 @@ enum Command {
         /// Follow symlinks and junctions (may double-count linked content)
         #[arg(long)]
         follow_links: bool,
+        /// Skip the MFT fast path and always walk directories
+        #[arg(long)]
+        no_mft: bool,
     },
     /// List loaded app profiles and whether each app is installed
     Profiles {
@@ -55,7 +58,8 @@ fn main() -> Result<()> {
             json,
             profiles,
             follow_links,
-        } => cmd_scan(&path, top, json, profiles, follow_links),
+            no_mft,
+        } => cmd_scan(&path, top, json, profiles, follow_links, no_mft),
         Command::Profiles { profiles } => cmd_profiles(profiles),
     }
 }
@@ -118,6 +122,7 @@ fn cmd_scan(
     json: bool,
     profiles: Option<PathBuf>,
     follow_links: bool,
+    no_mft: bool,
 ) -> Result<()> {
     let dir = profiles_dir(profiles);
     let engine = load_engine(&dir)?;
@@ -134,9 +139,10 @@ fn cmd_scan(
     eprintln!("scanning {path} ...");
     let options = ScanOptions {
         follow_links,
+        disable_mft: no_mft,
         ..Default::default()
     };
-    let result = scan(&path, &options, |p| {
+    let result = scan_auto(&path, &options, |p| {
         eprint!(
             "\r  {} entries  {:<60.60}",
             p.entries_scanned, p.current_path
