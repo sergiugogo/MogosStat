@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.5.0 (unreleased) - Phase 4: monitoring, performance and packaging
+
+- MFT scanner (spec F1): drive-root scans read the NTFS Master File Table
+  directly (elevated processes only) for near-instant full-drive scans;
+  everything else, and any failure to open the raw volume, silently uses
+  the parallel walker. Both paths produce identical result shapes;
+  hardlinked content is counted once.
+- Disk space trending (spec F12): every scan records the hosting drive's
+  free/total space; the Trending tab charts scanned size and free space
+  over time and predicts days-until-full from the free-space slope.
+- Low disk space alerts: configurable GB threshold checked every 15
+  minutes; optional close-to-tray keeps monitoring after the window
+  closes (opt-in; closing quits by default). Alerts only notify; per the
+  safety rules nothing is ever cleaned in the background.
+- Exports (spec F13): JSON (full structured report) and a self-contained
+  HTML report join the CSV export.
+- Profile database updates: profiles can be refreshed from a configured
+  URL into %LOCALAPPDATA%\DiskSight\profiles, layered over the embedded
+  set by app id; the whole set is validated before anything is written,
+  and a broken override can never brick the app (embedded fallback).
+- Release packaging: tag-triggered GitHub workflow builds and attaches
+  the MSI; see docs/RELEASING.md.
+
 ## 0.4.0 (unreleased) - Phase 2 completion + Phase 3: advanced analysis
 
 - Quick Clean panel (spec F6): safe recommendation groups folded into

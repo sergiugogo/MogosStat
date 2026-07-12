@@ -100,9 +100,20 @@ first. The Quick Clean buckets (`src/lib/quickclean.ts`) are a pure
 frontend fold over the recommendation groups: same engine, same quarantine
 path, no new deletion surface.
 
-## Phase roadmap hooks
+### MFT scanning (Phase 4)
 
-- **Phase 4 (MFT):** implement `scanner/mft.rs` returning the same
-  `ScanResult`; fall back to the walker when not elevated or non-NTFS.
-- **Phase 4 (trending):** scan history is already recorded per root; the
-  charts and "days until full" prediction build on it.
+`scanner/mft.rs` reads every record straight from the volume's Master File
+Table via the `ntfs` crate over a sector-aligned raw-volume reader, then
+assembles the same DFS-ordered arena the walker produces (unit-tested with
+synthetic records, including orphan handling). `scan_auto` dispatches: MFT
+for drive roots when the raw volume opens (elevated + NTFS), the walker for
+everything else, with a logged silent fallback. Hardlinked content appears
+once, under its first Win32 name.
+
+### Trending and monitoring (Phase 4)
+
+Each scan records the hosting drive's free/total space; the Trending tab
+charts the series and predicts days-until-full from a least-squares slope.
+A 15-minute free-space check can notify below a configured threshold and,
+opt-in, the window closes to the tray to keep monitoring. It only ever
+notifies: no background cleanup exists anywhere in the app.

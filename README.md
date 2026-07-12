@@ -4,9 +4,18 @@
 you what's taking up space, it tells you *what* you can safely delete, *why*,
 and *what happens if you do*.
 
-> **Status: Phase 1 (read-only analyzer).** DiskSight currently analyzes and
-> recommends; it never modifies your disk. Cleanup with a quarantine safety net
-> arrives in Phase 2.
+> **Status: feature complete across the four planned phases.** Scanning
+> (MFT fast path when elevated, parallel walk otherwise), app-aware
+> recommendations, quarantine-backed cleanup with Quick Clean, duplicate
+> finding, age analysis, disk trending with low-space alerts, and
+> CSV/JSON/HTML export. Every deletion goes through quarantine first;
+> unknown files are always kept.
+
+![Treemap colored by risk](docs/img/treemap.png)
+
+| Age heatmap | Quick Clean | Trending |
+|---|---|---|
+| ![Age](docs/img/treemap-age.png) | ![Quick Clean](docs/img/quickclean.png) | ![Trending](docs/img/trending.png) |
 
 ## Why another disk analyzer?
 
