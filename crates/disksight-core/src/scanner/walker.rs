@@ -28,6 +28,8 @@ pub struct ScanOptions {
     pub follow_links: bool,
     /// Worker threads for directory reading; 0 uses jwalk's default.
     pub threads: usize,
+    /// Skip the MFT fast path in `scan_auto` even for drive roots.
+    pub disable_mft: bool,
 }
 
 /// Scan a directory tree and return a flat DFS-ordered arena of nodes with

@@ -1,5 +1,42 @@
+#[cfg(windows)]
+pub mod mft;
 pub mod types;
 pub mod walker;
+
+use std::path::Path;
+
+use types::{ScanProgress, ScanResult};
+use walker::ScanOptions;
+
+/// Scan with the fastest available strategy: the MFT reader for drive roots
+/// when the process can open the raw volume (elevated + NTFS), the parallel
+/// walker otherwise. The fallback is silent by design; both paths produce
+/// the same `ScanResult` shape.
+#[cfg(windows)]
+pub fn scan_auto<P: AsRef<Path>>(
+    root: P,
+    opts: &ScanOptions,
+    mut on_progress: impl FnMut(&ScanProgress),
+) -> Result<ScanResult, types::ScanError> {
+    if !opts.disable_mft {
+        if let Some(drive) = mft::drive_root_of(root.as_ref()) {
+            match mft::scan_mft(&drive, &mut on_progress) {
+                Ok(result) => return Ok(result),
+                Err(e) => eprintln!("MFT scan unavailable ({e}); using the directory walker"),
+            }
+        }
+    }
+    walker::scan(root, opts, on_progress)
+}
+
+#[cfg(not(windows))]
+pub fn scan_auto<P: AsRef<Path>>(
+    root: P,
+    opts: &ScanOptions,
+    on_progress: impl FnMut(&ScanProgress),
+) -> Result<ScanResult, types::ScanError> {
+    walker::scan(root, opts, on_progress)
+}
 
 /// Whether NTFS actually updates last-access timestamps on this machine.
 ///

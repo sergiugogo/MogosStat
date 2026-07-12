@@ -17,5 +17,6 @@ pub mod scanner;
 pub use analyzer::classifier::{ClassifiedScan, Classifier};
 pub use profiles::ProfileEngine;
 pub use scanner::last_access_times_reliable;
+pub use scanner::scan_auto;
 pub use scanner::types::ScanResult;
 pub use scanner::walker::{scan, ScanOptions};
