@@ -9,7 +9,7 @@ use disksight_core::cleaner::quarantine::{
     SkippedPath,
 };
 use disksight_core::profiles::{detector, Classification, Confidence, RuleCategory};
-use disksight_core::{scan, Classifier, ScanOptions};
+use disksight_core::{scan_auto, Classifier, ScanOptions};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
 
@@ -58,7 +58,7 @@ pub async fn start_scan(
     let engine = state.engine.clone();
     let emitter = app.clone();
     let outcome = tauri::async_runtime::spawn_blocking(move || {
-        let result = scan(&path, &ScanOptions::default(), |p| {
+        let result = scan_auto(&path, &ScanOptions::default(), |p| {
             let _ = emitter.emit("scan-progress", p);
         })
         .map_err(|e| e.to_string())?;
@@ -90,7 +90,12 @@ pub async fn start_scan(
         .map(|(analyzed, summary)| {
             *state.scan.lock().unwrap() = Some(Arc::new(analyzed));
             if let Some(db) = &state.db {
-                if let Err(e) = db.lock().unwrap().record_scan(&summary, started_at) {
+                let (free, total) = drive_space_for(&summary.root_path);
+                if let Err(e) = db
+                    .lock()
+                    .unwrap()
+                    .record_scan(&summary, started_at, free, total)
+                {
                     eprintln!("failed to record scan history: {e}");
                 }
             }
@@ -99,6 +104,27 @@ pub async fn start_scan(
         });
     *state.scanning.lock().unwrap() = false;
     final_result
+}
+
+/// Free/total bytes of the drive hosting a path (longest mount prefix wins,
+/// so volumes mounted into folders resolve correctly).
+fn drive_space_for(path: &str) -> (Option<i64>, Option<i64>) {
+    let path_lower = path.to_lowercase();
+    let disks = sysinfo::Disks::new_with_refreshed_list();
+    let best = disks
+        .iter()
+        .filter(|d| {
+            let mount = d.mount_point().display().to_string().to_lowercase();
+            path_lower.starts_with(&mount)
+        })
+        .max_by_key(|d| d.mount_point().as_os_str().len());
+    match best {
+        Some(d) => (
+            Some(d.available_space() as i64),
+            Some(d.total_space() as i64),
+        ),
+        None => (None, None),
+    }
 }
 
 /// Recorded scan history, newest first, optionally for one root path.
@@ -409,28 +435,31 @@ pub async fn export_csv(state: State<'_, AppState>) -> Result<String, String> {
         .map_err(|e| e.to_string())?
 }
 
+/// A fresh `disksight-<stamp>.<ext>` path in Downloads (temp dir fallback);
+/// same-second exports get a numeric suffix instead of overwriting.
+fn export_path(extension: &str) -> std::path::PathBuf {
+    let dir = std::env::var("USERPROFILE")
+        .map(|home| std::path::PathBuf::from(home).join("Downloads"))
+        .ok()
+        .filter(|d| d.exists())
+        .unwrap_or_else(std::env::temp_dir);
+    let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
+    let mut out_path = dir.join(format!("disksight-{stamp}.{extension}"));
+    let mut n = 1;
+    while out_path.exists() {
+        out_path = dir.join(format!("disksight-{stamp}-{n}.{extension}"));
+        n += 1;
+    }
+    out_path
+}
+
 fn write_csv(
     analyzed: &AnalyzedScan,
     engine: &disksight_core::ProfileEngine,
 ) -> Result<String, String> {
     use std::io::Write;
 
-    let downloads = std::env::var("USERPROFILE")
-        .map(|home| std::path::PathBuf::from(home).join("Downloads"))
-        .map_err(|_| "cannot locate the Downloads folder".to_string())?;
-    let dir = if downloads.exists() {
-        downloads
-    } else {
-        std::env::temp_dir()
-    };
-    let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
-    let mut out_path = dir.join(format!("disksight-{stamp}.csv"));
-    // Two exports within the same second must not overwrite each other.
-    let mut n = 1;
-    while out_path.exists() {
-        out_path = dir.join(format!("disksight-{stamp}-{n}.csv"));
-        n += 1;
-    }
+    let out_path = export_path("csv");
 
     let file = std::fs::File::create(&out_path).map_err(|e| e.to_string())?;
     let mut w = std::io::BufWriter::new(file);
@@ -476,6 +505,254 @@ fn write_csv(
     }
     w.flush().map_err(|e| e.to_string())?;
     Ok(out_path.display().to_string())
+}
+
+/// Export the full structured report (summary, recommendations, largest
+/// files) as JSON, matching the CLI's `--json` shape.
+#[tauri::command]
+pub async fn export_json(state: State<'_, AppState>) -> Result<String, String> {
+    let analyzed = state.current()?;
+    let engine = state.engine.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let summary = reports::summarize(&engine, &analyzed.result, &analyzed.classified);
+        let groups =
+            reports::recommendation_groups(&engine, &analyzed.result, &analyzed.classified);
+        let top = reports::top_files(&engine, &analyzed.result, &analyzed.classified, 500);
+        let out = serde_json::json!({
+            "summary": summary,
+            "recommendations": groups,
+            "top_files": top,
+        });
+        let out_path = export_path("json");
+        std::fs::write(
+            &out_path,
+            serde_json::to_string_pretty(&out).map_err(|e| e.to_string())?,
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(out_path.display().to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Export a self-contained HTML report suitable for sharing or printing.
+#[tauri::command]
+pub async fn export_html(state: State<'_, AppState>) -> Result<String, String> {
+    let analyzed = state.current()?;
+    let engine = state.engine.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let html = build_html_report(&analyzed, &engine);
+        let out_path = export_path("html");
+        std::fs::write(&out_path, html).map_err(|e| e.to_string())?;
+        Ok(out_path.display().to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn html_escape(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+pub(crate) fn human_bytes(bytes: u64) -> String {
+    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
+    let mut value = bytes as f64;
+    let mut unit = 0;
+    while value >= 1024.0 && unit < UNITS.len() - 1 {
+        value /= 1024.0;
+        unit += 1;
+    }
+    if unit == 0 {
+        format!("{bytes} B")
+    } else {
+        format!("{value:.1} {}", UNITS[unit])
+    }
+}
+
+fn build_html_report(analyzed: &AnalyzedScan, engine: &disksight_core::ProfileEngine) -> String {
+    use std::fmt::Write;
+
+    let summary = reports::summarize(engine, &analyzed.result, &analyzed.classified);
+    let groups = reports::recommendation_groups(engine, &analyzed.result, &analyzed.classified);
+    let top = reports::top_files(engine, &analyzed.result, &analyzed.classified, 50);
+
+    // Per-app totals across all matched groups.
+    let mut per_app: std::collections::HashMap<&str, u64> = std::collections::HashMap::new();
+    for g in &groups {
+        *per_app.entry(g.app_name.as_str()).or_default() += g.total_size;
+    }
+    let mut per_app: Vec<(&str, u64)> = per_app.into_iter().collect();
+    per_app.sort_by_key(|&(_, size)| std::cmp::Reverse(size));
+
+    let total = summary.total_size.max(1);
+    let pct = |part: u64| (part as f64 / total as f64 * 100.0).min(100.0);
+    let mut html = String::new();
+    let _ = write!(
+        html,
+        r#"<!doctype html><html><head><meta charset="utf-8"><title>DiskSight report: {root}</title>
+<style>
+body{{font-family:'Segoe UI',system-ui,sans-serif;margin:2rem auto;max-width:960px;color:#1c2330;padding:0 1rem}}
+h1{{font-size:1.4rem}} h2{{font-size:1.1rem;margin-top:2rem}}
+table{{border-collapse:collapse;width:100%;font-size:.85rem}}
+th,td{{text-align:left;padding:.35rem .5rem;border-bottom:1px solid #e2e6ee;word-break:break-all}}
+td.num,th.num{{text-align:right;white-space:nowrap}}
+.bar{{display:flex;height:18px;border-radius:5px;overflow:hidden;margin:.5rem 0 .25rem}}
+.legend{{font-size:.8rem;color:#5a6478}}
+.badge{{display:inline-block;padding:.05rem .5rem;border-radius:9px;color:#fff;font-size:.72rem}}
+.cards{{display:flex;gap:1rem;flex-wrap:wrap;margin:1rem 0}}
+.card{{border:1px solid #e2e6ee;border-radius:8px;padding:.7rem 1rem;min-width:130px}}
+.card b{{font-size:1.15rem}} .card div{{font-size:.75rem;color:#5a6478}}
+footer{{margin-top:2.5rem;font-size:.75rem;color:#8a93a6}}
+</style></head><body>
+<h1>DiskSight report</h1>
+<p>{root} scanned {date} in {dur:.1}s</p>
+<div class="cards">
+<div class="card"><b>{total_h}</b><div>total scanned</div></div>
+<div class="card"><b>{files}</b><div>files</div></div>
+<div class="card"><b>{safe_h}</b><div>safe to delete</div></div>
+<div class="card"><b>{caution_h}</b><div>review first</div></div>
+</div>
+<div class="bar">
+<div style="width:{safe_p:.2}%;background:#2fa872"></div>
+<div style="width:{caution_p:.2}%;background:#d9a13b"></div>
+<div style="width:{keep_p:.2}%;background:#c25450"></div>
+<div style="width:{unknown_p:.2}%;background:#6b7280"></div>
+</div>
+<div class="legend">green: safe · amber: review first · red: keep · gray: unknown (kept)</div>
+"#,
+        root = html_escape(&summary.root_path),
+        date = chrono::Local::now().format("%Y-%m-%d %H:%M"),
+        dur = summary.duration_ms as f64 / 1000.0,
+        total_h = human_bytes(summary.total_size),
+        files = summary.total_files,
+        safe_h = human_bytes(summary.safe_size),
+        caution_h = human_bytes(summary.caution_size),
+        safe_p = pct(summary.safe_size),
+        caution_p = pct(summary.caution_size),
+        keep_p = pct(summary.keep_size),
+        unknown_p = pct(summary.unknown_size),
+    );
+
+    let _ = write!(html, "<h2>Cleanup recommendations</h2><table><tr><th>Risk</th><th>App</th><th>What</th><th class=num>Size</th></tr>");
+    for g in groups.iter().take(25) {
+        let (color, label) = match g.classification {
+            Classification::Safe => ("#2fa872", "safe"),
+            Classification::Caution => ("#d9a13b", "review"),
+            Classification::Keep => ("#c25450", "keep"),
+        };
+        let _ = write!(
+            html,
+            "<tr><td><span class=badge style=\"background:{color}\">{label}</span></td><td>{}</td><td>{}</td><td class=num>{}</td></tr>",
+            html_escape(&g.app_name),
+            html_escape(&g.description),
+            human_bytes(g.total_size),
+        );
+    }
+    let _ = write!(html, "</table><h2>Space by application</h2><table><tr><th>App</th><th class=num>Matched data</th></tr>");
+    for (app, size) in per_app.iter().take(20) {
+        let _ = write!(
+            html,
+            "<tr><td>{}</td><td class=num>{}</td></tr>",
+            html_escape(app),
+            human_bytes(*size)
+        );
+    }
+    let _ = write!(
+        html,
+        "</table><h2>Largest files</h2><table><tr><th>Path</th><th class=num>Size</th></tr>"
+    );
+    for f in &top {
+        let _ = write!(
+            html,
+            "<tr><td>{}</td><td class=num>{}</td></tr>",
+            html_escape(&f.path),
+            human_bytes(f.size)
+        );
+    }
+    let _ = write!(
+        html,
+        "</table><footer>Generated by DiskSight. Unknown files are always classified keep; \
+         cleaning moves files to quarantine before any permanent deletion.</footer></body></html>"
+    );
+    html
+}
+
+/// Download updated app profiles from the configured index URL into the
+/// override directory. The whole layered set is validated (parse + glob
+/// compile) BEFORE anything is written, so a bad update can never brick the
+/// engine; changes apply on the next launch.
+#[tauri::command]
+pub async fn update_profiles(state: State<'_, AppState>) -> Result<String, String> {
+    let url = {
+        let db = state.db()?;
+        let db = db.lock().unwrap();
+        db.get_setting("profile_update_url")
+            .map_err(|e| e.to_string())?
+            .filter(|u| !u.trim().is_empty())
+            .ok_or_else(|| {
+                "no update source configured; set profile_update_url in settings".to_string()
+            })?
+    };
+
+    tauri::async_runtime::spawn_blocking(move || {
+        #[derive(serde::Deserialize)]
+        struct IndexEntry {
+            name: String,
+            url: String,
+        }
+        let index: Vec<IndexEntry> = ureq::get(&url)
+            .call()
+            .map_err(|e| format!("cannot fetch profile index: {e}"))?
+            .into_json()
+            .map_err(|e| format!("profile index is not valid JSON: {e}"))?;
+        if index.len() > 200 {
+            return Err("profile index is implausibly large; refusing".into());
+        }
+
+        let mut downloaded: Vec<(String, String)> = Vec::new();
+        for entry in &index {
+            let safe_name = entry.name.to_ascii_lowercase();
+            if !safe_name.ends_with(".yaml")
+                || safe_name.contains('/')
+                || safe_name.contains('\\')
+                || safe_name.contains("..")
+            {
+                return Err(format!("refusing suspicious profile name '{}'", entry.name));
+            }
+            let text = ureq::get(&entry.url)
+                .call()
+                .map_err(|e| format!("cannot fetch {}: {e}", entry.name))?
+                .into_string()
+                .map_err(|e| format!("cannot read {}: {e}", entry.name))?;
+            downloaded.push((entry.name.clone(), text));
+        }
+
+        // Validate the exact set the next launch would load.
+        let layered = disksight_core::profiles::parser::layer_sources(
+            &crate::embedded_sources(),
+            &downloaded,
+        );
+        let profiles = disksight_core::profiles::parser::parse_profiles(&layered)
+            .map_err(|e| format!("update rejected, profiles do not parse: {e}"))?;
+        disksight_core::ProfileEngine::compile(profiles)
+            .map_err(|e| format!("update rejected, patterns do not compile: {e}"))?;
+
+        let dir = crate::override_profiles_dir()
+            .ok_or_else(|| "cannot locate the profile override directory".to_string())?;
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        for (name, text) in &downloaded {
+            std::fs::write(dir.join(name), text).map_err(|e| e.to_string())?;
+        }
+        Ok(format!(
+            "{} profile(s) updated; restart DiskSight to apply them",
+            downloaded.len()
+        ))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Serialize a unit enum through serde, so CSV and IPC always agree on the

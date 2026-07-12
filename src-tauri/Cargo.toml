@@ -9,9 +9,12 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 disksight-core = { path = "../crates/disksight-core" }
-tauri = { version = "2", features = [] }
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-notification = "2"
 serde = { workspace = true }
 serde_json = { workspace = true }
 include_dir = "0.7"
 sysinfo = "0.33"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
+tokio = { version = "1", features = ["time"] }
+ureq = { version = "2", features = ["json"] }
