@@ -20,31 +20,41 @@ Local equivalent: `npm run tauri build` produces the MSI under
 
 ## Release signing
 
-Two independent signatures are involved. Neither is required to build, and the
-workflow says so in its log when one is missing.
+There are two unrelated signatures in this project. Only the first is set up.
 
-| Repository secret | What it protects |
-| --- | --- |
-| `MOGOSTAT_PROFILE_PUBKEY` | Profile updates. Compiled into the binary; builds without it refuse to install any profile update. |
-| `WINDOWS_CERT_BASE64` | The MSI. A base64-encoded PFX, imported into the runner's certificate store at build time. |
-| `WINDOWS_CERT_PASSWORD` | The PFX password. |
+| | Protects | Status |
+| --- | --- | --- |
+| **Profile update signing** (Ed25519, self-managed) | Users, from a hostile profile server telling the app that some path is safe to delete | Enabled. Needs the `MOGOSTAT_PROFILE_PUBKEY` repository secret. |
+| **Authenticode** (a purchased certificate) | Users, from a tampered installer, and removes the SmartScreen warning | Not set up. The MSI ships unsigned. |
 
-Authenticode on a hosted runner needs the certificate present in that runner's
-own store, so a thumbprint on its own is not enough. The workflow imports the
-PFX, reads the thumbprint back off the imported certificate, and passes it to
-the bundler as a config override, because Tauri reads `certificateThumbprint`
-from the config rather than from the environment. To produce the secret from a
-PFX you already hold:
+### Why the MSI is unsigned
 
-```powershell
-[Convert]::ToBase64String([IO.File]::ReadAllBytes("code-sign.pfx")) | Set-Clipboard
-```
+Not an oversight. CA/Browser Forum ballot CSC-13 requires every code signing
+private key, OV as well as EV, to sit on FIPS 140-2 Level 2 hardware, so a
+newly issued certificate has no exportable PFX to hand a CI runner. Certificate
+validity also dropped to about 15 months in March 2026, making it a yearly
+renewal.
 
-Without a certificate the MSI is unsigned and SmartScreen warns on install.
-That is a distribution problem, not a build failure.
+The consequence for users is a "Windows protected your PC" dialog on install,
+cleared with More info then Run anyway. The app itself is unaffected.
 
-The release workflow also publishes `SHA256SUMS.txt` beside the installer so a
-download can be checked independently of how it arrived.
+### Wiring it up later
+
+Signing has to go through the provider's own tool rather than a file, using
+Tauri's `bundle.windows.signCommand` hook. The realistic options:
+
+- **Certum OV with SimplySign**, cheapest, issued to individuals, presents the
+  certificate as a cloud smart card that `signtool.exe` drives normally.
+- **Azure Artifact Signing** (formerly Trusted Signing), about $10/month with a
+  GitHub Action, but individual sign-up is limited to the USA and Canada; in the
+  EU and UK it is organizations only.
+
+Note that an individual certificate shows your legal name in the UAC prompt, not
+the product name, and OV does not clear SmartScreen immediately: reputation
+builds with download volume.
+
+The release workflow publishes `SHA256SUMS.txt` beside the installer regardless,
+so a download can be checked for tampering independently of how it arrived.
 
 `timestampUrl` in `tauri.conf.json` is `http://`, which is correct: RFC 3161
 timestamping runs over HTTP and the response is itself signed, so TLS adds

@@ -17,6 +17,18 @@ and *what happens if you do*.
 |---|---|---|
 | ![Overview](docs/img/overview.png) | ![Quick clean](docs/img/quickclean.png) | ![Trending](docs/img/trending.png) |
 
+## Installing
+
+Download the `.msi` from the [latest release](https://github.com/sergiugogo/MogosStat/releases)
+and run it. `SHA256SUMS.txt` is published alongside it if you want to verify the
+download first.
+
+Windows will show a **"Windows protected your PC"** warning, because the
+installer is not yet Authenticode-signed: click **More info**, then **Run
+anyway**. Code signing certificates now require hardware-backed keys and a
+yearly renewal, so signing is planned rather than skipped, and the checksum file
+is there in the meantime.
+
 ## Why another disk analyzer?
 
 WinDirStat, WizTree and TreeSize show you thousands of folders with no context.
