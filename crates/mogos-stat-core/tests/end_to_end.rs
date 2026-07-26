@@ -2,10 +2,33 @@
 //! classify it against a synthetic profile, and check the reports.
 
 use std::fs;
+use std::path::Path;
 
 use mogos_stat_core::analyzer::reports;
 use mogos_stat_core::profiles::{parser, Classification, ProfileEngine};
 use mogos_stat_core::{scan, Classifier, ScanOptions};
+
+/// The form a profile pattern has to be anchored at for it to match.
+///
+/// The scanner canonicalizes its root before walking, so classification sees
+/// fully resolved long paths. Anchoring a pattern at whatever string the
+/// temp-directory API happened to hand back is therefore not enough: if the two
+/// disagree, every rule silently misses and the tree reads as unknown.
+///
+/// They disagree on GitHub's Windows runners, where `TEMP` arrives as an 8.3
+/// short path (`C:\Users\RUNNER~1\AppData\Local\Temp`) because the account name
+/// exceeds eight characters. A short local username hides the problem, which is
+/// how this passed locally and failed in CI.
+fn anchor(dir: &Path) -> String {
+    let canonical = dir
+        .canonicalize()
+        .expect("the temp directory must canonicalize");
+    let text = canonical.to_string_lossy().to_string();
+    // canonicalize returns a verbatim path; the scanner strips that prefix for
+    // display, and patterns are matched against the stripped form.
+    let verbatim: String = ['\\', '\\', '?', '\\'].iter().collect();
+    text.strip_prefix(&verbatim).unwrap_or(&text).to_string()
+}
 
 #[test]
 fn scan_classify_and_report_a_real_tree() {
@@ -26,7 +49,7 @@ fn scan_classify_and_report_a_real_tree() {
 
     // Profile anchored at the temp root via an env var, exactly how real
     // profiles anchor at %LOCALAPPDATA%.
-    std::env::set_var("MOGOSTAT_E2E_ROOT", root.to_string_lossy().to_string());
+    std::env::set_var("MOGOSTAT_E2E_ROOT", anchor(root));
     let yaml = r#"
 app: { name: "E2E App", id: "e2e-app" }
 paths:
@@ -178,11 +201,11 @@ fn requires_sibling_distinguishes_projects_from_lookalikes() {
     )
     .unwrap();
 
-    std::env::set_var("DS_COND_ROOT", root.to_string_lossy().to_string());
+    std::env::set_var("MOGOSTAT_COND_ROOT", anchor(root));
     let yaml = r#"
 app: { name: "Node", id: "node-test" }
 paths:
-  - pattern: '%DS_COND_ROOT%/**/node_modules'
+  - pattern: '%MOGOSTAT_COND_ROOT%/**/node_modules'
     requires_sibling: 'package.json'
     classification: caution
     category: build
