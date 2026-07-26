@@ -17,9 +17,9 @@ jobs:
       - name: Format
         run: cargo fmt --all -- --check
       - name: Clippy (core + cli)
-        run: cargo clippy -p disksight-core -p disksight-cli -- -D warnings
+        run: cargo clippy -p mogos-stat-core -p mogos-stat-cli -- -D warnings
       - name: Test
-        run: cargo test -p disksight-core -p disksight-cli
+        run: cargo test -p mogos-stat-core -p mogos-stat-cli
 
   frontend:
     runs-on: ubuntu-latest
@@ -42,7 +42,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Validate profile database (parse + compile all YAML)
-        run: cargo run -p disksight-cli -- profiles
+        run: cargo run -p mogos-stat-cli -- profiles
 
   app:
     runs-on: windows-latest
@@ -57,4 +57,4 @@ jobs:
       - run: npm ci
       - run: npm run build
       - name: Compile Tauri app
-        run: cargo build -p disksight-app
+        run: cargo build -p mogos-stat-app

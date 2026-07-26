@@ -1,0 +1,20 @@
+[package]
+name = "mogos-stat-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "mogostat"
+path = "src/main.rs"
+
+[dependencies]
+mogos-stat-core = { path = "../mogos-stat-core" }
+anyhow = { workspace = true }
+serde_json = { workspace = true }
+clap = { version = "4", features = ["derive", "env"] }
+sysinfo = "0.33"
+# Profile update signing (keygen + sign-index); verification lives in core.
+ed25519-dalek = { version = "2", features = ["rand_core"] }
+rand_core = { version = "0.6", features = ["getrandom"] }
+sha2 = "0.10"

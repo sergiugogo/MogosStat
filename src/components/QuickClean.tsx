@@ -3,6 +3,7 @@ import { api } from "../api";
 import type { AppInfo, CleanReport, RecommendationGroup } from "../types";
 import { bucketize } from "../lib/quickclean";
 import { formatBytes, formatCount } from "../format";
+import { Empty, RiskChip } from "./ui";
 
 interface Props {
   groups: RecommendationGroup[];
@@ -37,121 +38,136 @@ export default function QuickClean({ groups, apps, onRescan }: Props) {
 
   if (groups.length === 0) {
     return (
-      <div className="empty">
-        <h2>Quick Clean</h2>
-        <p>Run a scan first; the one-click categories are built from it.</p>
-      </div>
+      <Empty title="Quick clean">
+        <p>Run a scan first. The one-click categories are built from it.</p>
+      </Empty>
     );
   }
+
+  const maxBucket = Math.max(...buckets.map((b) => b.totalSize), 1);
 
   return (
     <>
       {report ? (
-        <div className="free-banner">
-          Moved <b>{formatBytes(report.moved_bytes)}</b> (
-          {formatCount(report.moved_count)} item
-          {report.moved_count === 1 ? "" : "s"}) to quarantine.
-          {report.skipped.length > 0 &&
-            ` ${report.skipped.length} skipped: ${report.skipped[0].reason}${report.skipped.length > 1 ? ", ..." : ""}`}{" "}
-          Space frees when quarantine purges; sizes here are now stale.{" "}
-          <button className="ghost" onClick={onRescan} disabled={cleaning}>
-            Rescan
-          </button>
+        <div className="banner banner-good" role="status">
+          <div className="banner-body">
+            Moved <strong>{formatBytes(report.moved_bytes)}</strong> in{" "}
+            {formatCount(report.moved_count)} item
+            {report.moved_count === 1 ? "" : "s"} to quarantine.
+            {report.skipped.length > 0 && (
+              <>
+                {" "}
+                {report.skipped.length} skipped, first reason:{" "}
+                {report.skipped[0].reason}
+              </>
+            )}{" "}
+            Space frees when quarantine purges, so sizes here are now stale.
+          </div>
+          <div className="banner-actions">
+            <button
+              className="btn btn-quiet btn-sm"
+              onClick={onRescan}
+              disabled={cleaning}
+            >
+              Rescan
+            </button>
+          </div>
         </div>
       ) : (
-        <div className="free-banner">
-          <b>{formatBytes(total)}</b> of verified-safe caches, temp files and
-          logs can be cleaned with one click. Everything goes to quarantine
-          first and is restorable for the whole grace period.{" "}
-          {confirmingAll ? (
-            <>
+        <div className="banner banner-good">
+          <div className="banner-body">
+            <strong>{formatBytes(total)}</strong> of verified-safe caches,
+            temporary files and logs can be cleaned in one step. Everything goes
+            to quarantine first and stays restorable for the whole grace period.
+          </div>
+          <div className="banner-actions">
+            {confirmingAll ? (
+              <>
+                <button
+                  className="btn btn-danger btn-sm"
+                  disabled={cleaning || total === 0}
+                  onClick={() =>
+                    clean(
+                      buckets.flatMap((b) => b.nodes),
+                      "Quick clean: all safe categories",
+                    )
+                  }
+                >
+                  Yes, clean {formatBytes(total)}
+                </button>
+                <button
+                  className="btn btn-quiet btn-sm"
+                  disabled={cleaning}
+                  onClick={() => setConfirmingAll(false)}
+                >
+                  Cancel
+                </button>
+              </>
+            ) : (
               <button
-                className="danger"
+                className="btn btn-sm"
                 disabled={cleaning || total === 0}
-                onClick={() =>
-                  clean(
-                    buckets.flatMap((b) => b.nodes),
-                    "Quick Clean: all safe categories",
-                  )
-                }
+                onClick={() => setConfirmingAll(true)}
               >
-                Yes, clean {formatBytes(total)}
-              </button>{" "}
-              <button
-                className="ghost"
-                disabled={cleaning}
-                onClick={() => setConfirmingAll(false)}
-              >
-                Cancel
+                Clean all safe
               </button>
-            </>
-          ) : (
-            <button
-              disabled={cleaning || total === 0}
-              onClick={() => setConfirmingAll(true)}
-            >
-              Clean All Safe
-            </button>
-          )}
+            )}
+          </div>
         </div>
       )}
+
       {error && (
-        <div className="filters" style={{ color: "var(--keep)" }}>
-          ⚠ {error}
+        <div className="banner banner-warn" role="alert">
+          <div className="banner-body">{error}</div>
         </div>
       )}
-      <div className="rec-list">
+
+      <div className="scroll-list">
         {buckets.map((bucket) => (
-          <div
-            key={bucket.name}
-            className="rec-card"
-            style={{ borderLeftColor: "var(--safe)" }}
-          >
-            <div className="rec-head">
-              <span className="rec-app">{bucket.name}</span>
-              <span className="confidence">
-                {formatCount(bucket.fileCount)} files ·{" "}
-                {bucket.groups.length} source
-                {bucket.groups.length === 1 ? "" : "s"}
-              </span>
-              <span className="rec-size">{formatBytes(bucket.totalSize)}</span>
+          <article key={bucket.name} className="item-card" data-tier="safe">
+            <div className="item-head">
+              <span className="item-title">{bucket.name}</span>
+              <RiskChip tier="safe" short />
+              <span className="item-size">{formatBytes(bucket.totalSize)}</span>
             </div>
-            <div className="rec-meta">
-              <a
-                style={{ color: "var(--accent)", cursor: "pointer" }}
-                onClick={() =>
-                  setExpanded(expanded === bucket.name ? null : bucket.name)
-                }
-              >
-                {expanded === bucket.name ? "Hide details" : "Show details"}
-              </a>
+            <div className="opp-bar" style={{ margin: "0.5rem 0" }}>
+              <i style={{ width: `${(bucket.totalSize / maxBucket) * 100}%` }} />
+            </div>
+            <div className="item-meta">
+              {formatCount(bucket.fileCount)} files across {bucket.groups.length}{" "}
+              source{bucket.groups.length === 1 ? "" : "s"}
               {expanded === bucket.name &&
                 bucket.groups.map((g, i) => (
                   <div key={i}>
-                    <b>{g.app_name}</b>: {g.description} (
+                    <strong>{g.app_name}</strong>: {g.description} (
                     {formatBytes(g.total_size)})
                   </div>
                 ))}
             </div>
-            <div className="actions" style={{ marginTop: 10 }}>
+            <div className="item-actions">
               <button
+                className="btn btn-sm"
                 disabled={cleaning}
+                onClick={() => clean(bucket.nodes, `Quick clean: ${bucket.name}`)}
+              >
+                Clean this category
+              </button>
+              <button
+                className="btn btn-quiet btn-sm"
                 onClick={() =>
-                  clean(bucket.nodes, `Quick Clean: ${bucket.name}`)
+                  setExpanded(expanded === bucket.name ? null : bucket.name)
                 }
               >
-                Clean {bucket.name.toLowerCase()}
+                {expanded === bucket.name ? "Hide sources" : "Show sources"}
               </button>
             </div>
-          </div>
+          </article>
         ))}
         {buckets.length === 0 && (
-          <div className="empty">
-            <p>
-              Nothing verified-safe found in this scan. Review-first items live
-              in the Recommendations tab.
-            </p>
-          </div>
+          <p className="muted">
+            Nothing verified-safe in this scan. Review-first items are in
+            Recommendations.
+          </p>
         )}
       </div>
     </>

@@ -13,6 +13,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::Serialize;
 
 use super::forbidden::forbidden_reason;
+use super::secure_dir::ensure_secure_dir;
 use crate::db::{Db, DbError, QuarantineBatch, QuarantineItem};
 
 pub const STATE_QUARANTINED: &str = "quarantined";
@@ -79,20 +80,54 @@ pub fn grace_days(db: &Db) -> u32 {
         .unwrap_or(DEFAULT_GRACE_DAYS)
 }
 
-/// Per-volume quarantine root: `<drive>:\DiskSight\Quarantine`. Keeping the
-/// root on the same volume as the cleaned files makes every move a rename.
+/// Per-volume quarantine root. Keeping the root on the same volume as the
+/// cleaned files makes every move a rename.
+///
+/// On the volume that hosts `%LOCALAPPDATA%` the root lives inside it:
+/// still a same-volume rename, and Windows already restricts that tree to
+/// the owning user, so no ACL surgery is needed. Everywhere else the root
+/// has to sit at `<drive>:\MogosStat\Quarantine`, directly beneath a volume
+/// root whose default ACEs grant every authenticated local user read *and*
+/// modify on anything created below it. [`ensure_secure_dir`] replaces those
+/// before a single byte is moved in.
 pub fn quarantine_root_for(path: &Path) -> Result<PathBuf, String> {
+    let drive = drive_letter(path).ok_or_else(|| {
+        if matches!(path.components().next(), Some(Component::Prefix(_))) {
+            "only paths on local drives can be quarantined".to_string()
+        } else {
+            "only absolute paths can be quarantined".to_string()
+        }
+    })?;
+    if let Some(local) = local_app_data_quarantine() {
+        if drive_letter(&local) == Some(drive) {
+            return Ok(local);
+        }
+    }
+    Ok(PathBuf::from(format!("{drive}:\\MogosStat\\Quarantine")))
+}
+
+/// Uppercase drive letter of an absolute `X:\...` path.
+fn drive_letter(path: &Path) -> Option<char> {
     match path.components().next() {
         Some(Component::Prefix(prefix)) => {
             let p = prefix.as_os_str().to_string_lossy().to_string();
-            if p.len() == 2 && p.ends_with(':') {
-                Ok(PathBuf::from(format!("{p}\\DiskSight\\Quarantine")))
+            let mut chars = p.chars();
+            let letter = chars.next()?;
+            if p.len() == 2 && chars.next() == Some(':') && letter.is_ascii_alphabetic() {
+                Some(letter.to_ascii_uppercase())
             } else {
-                Err("only paths on local drives can be quarantined".into())
+                None
             }
         }
-        _ => Err("only absolute paths can be quarantined".into()),
+        _ => None,
     }
+}
+
+/// `%LOCALAPPDATA%\MogosStat\Quarantine`, when the variable is set.
+fn local_app_data_quarantine() -> Option<PathBuf> {
+    std::env::var("LOCALAPPDATA")
+        .ok()
+        .map(|d| PathBuf::from(d).join("MogosStat").join("Quarantine"))
 }
 
 /// Mirror an original path under `<root>\<batch>\<DRIVE>\...` so restore is
@@ -142,15 +177,37 @@ fn move_path(src: &Path, dst: &Path) -> Result<(), String> {
     }
 }
 
+/// Depth ceiling for the two recursive helpers below. Windows paths cap out
+/// far shallower than this even with `\\?\`; the limit exists so a reparse
+/// point that survives the guards cannot turn a cycle into a stack overflow.
+const MAX_RECURSION_DEPTH: u32 = 128;
+
 /// Copy for the cross-volume fallback; verifies each file's size so the
 /// source is never deleted after a short write.
 fn copy_recursively(src: &Path, dst: &Path) -> Result<(), String> {
+    copy_recursively_at(src, dst, 0)
+}
+
+fn copy_recursively_at(src: &Path, dst: &Path, depth: u32) -> Result<(), String> {
+    if depth > MAX_RECURSION_DEPTH {
+        return Err(format!(
+            "{src:?} is nested deeper than {MAX_RECURSION_DEPTH} levels"
+        ));
+    }
+    // symlink_metadata, so a link is never followed into its target: the
+    // file-size check below then fails closed for one, because a link's own
+    // length never matches the bytes `fs::copy` would read through it.
     let meta = std::fs::symlink_metadata(src).map_err(|e| e.to_string())?;
+    if meta.file_type().is_symlink() {
+        return Err(format!(
+            "{src:?} is a symlink or junction; refusing to copy"
+        ));
+    }
     if meta.is_dir() {
         std::fs::create_dir_all(dst).map_err(|e| e.to_string())?;
         for entry in std::fs::read_dir(src).map_err(|e| e.to_string())? {
             let entry = entry.map_err(|e| e.to_string())?;
-            copy_recursively(&entry.path(), &dst.join(entry.file_name()))?;
+            copy_recursively_at(&entry.path(), &dst.join(entry.file_name()), depth + 1)?;
         }
         Ok(())
     } else {
@@ -165,16 +222,32 @@ fn copy_recursively(src: &Path, dst: &Path) -> Result<(), String> {
     }
 }
 
+/// Recursive byte total. Skips reparse points rather than descending
+/// through them, so a junction pointing at an ancestor cannot recurse
+/// forever, and linked content is not counted against the directory that
+/// merely links to it.
 fn dir_size(path: &Path) -> u64 {
+    dir_size_at(path, 0)
+}
+
+fn dir_size_at(path: &Path, depth: u32) -> u64 {
+    if depth > MAX_RECURSION_DEPTH {
+        return 0;
+    }
     let mut total = 0;
     if let Ok(entries) = std::fs::read_dir(path) {
         for entry in entries.flatten() {
-            if let Ok(meta) = entry.metadata() {
-                if meta.is_dir() {
-                    total += dir_size(&entry.path());
-                } else {
-                    total += meta.len();
-                }
+            // symlink_metadata: `entry.metadata()` follows reparse points.
+            let Ok(meta) = std::fs::symlink_metadata(entry.path()) else {
+                continue;
+            };
+            if meta.file_type().is_symlink() {
+                continue;
+            }
+            if meta.is_dir() {
+                total += dir_size_at(&entry.path(), depth + 1);
+            } else {
+                total += meta.len();
             }
         }
     }
@@ -232,9 +305,26 @@ pub fn quarantine_paths(
         }
     }
 
+    // Establish every root with a restrictive DACL *before* anything moves
+    // into it. A root that cannot be secured (or that another local user
+    // created first, which they can do at a volume root) takes every request
+    // bound for it out of the batch rather than quarantining into a location
+    // other users can read or tamper with.
+    let mut root_errors: Vec<(PathBuf, String)> = Vec::new();
+    for root in &protected {
+        if let Err(e) = ensure_secure_dir(root) {
+            root_errors.push((root.clone(), e.reason));
+        }
+    }
+
     let mut moveable: Vec<(&CleanRequest, PathBuf)> = Vec::new();
     for (request, root) in valid {
-        if let Some(reason) = forbidden_reason(&request.path, &protected) {
+        if let Some((_, reason)) = root_errors.iter().find(|(r, _)| *r == root) {
+            skipped.push(SkippedPath {
+                path: request.path.display().to_string(),
+                reason: reason.clone(),
+            });
+        } else if let Some(reason) = forbidden_reason(&request.path, &protected) {
             skipped.push(SkippedPath {
                 path: request.path.display().to_string(),
                 reason,
@@ -384,7 +474,7 @@ pub fn restore_items(db: &Db, item_ids: &[i64]) -> Result<Vec<ItemOutcome>, DbEr
 }
 
 /// Permanently delete quarantined items from disk. The only place in
-/// DiskSight where data is actually removed.
+/// Mogo's Stat where data is actually removed.
 pub fn purge_items(db: &Db, item_ids: &[i64]) -> Result<Vec<ItemOutcome>, DbError> {
     let mut outcomes = Vec::new();
     for item in db.quarantine_items_by_ids(item_ids)? {
@@ -620,6 +710,85 @@ mod tests {
         assert!(report.batch_id.is_none(), "no batch for nothing moved");
         assert_eq!(report.skipped.len(), 1);
         assert!(list_quarantine(&f.db).unwrap().is_empty());
+    }
+
+    /// The root is chosen so the move stays a same-volume rename, and the
+    /// volume hosting %LOCALAPPDATA% uses that already-restricted tree
+    /// instead of a fresh folder at the volume root.
+    #[test]
+    fn root_selection_prefers_local_app_data_on_its_own_volume() {
+        std::env::set_var("LOCALAPPDATA", r"C:\Users\test\AppData\Local");
+
+        let same_volume = quarantine_root_for(Path::new(r"C:\Users\test\thing\x")).unwrap();
+        assert_eq!(
+            same_volume,
+            PathBuf::from(r"C:\Users\test\AppData\Local\MogosStat\Quarantine")
+        );
+
+        // A different volume cannot use it and must stay same-volume.
+        let other = quarantine_root_for(Path::new(r"D:\games\cache\x")).unwrap();
+        assert_eq!(other, PathBuf::from(r"D:\MogosStat\Quarantine"));
+
+        assert!(quarantine_root_for(Path::new(r"\\server\share\x")).is_err());
+        assert!(quarantine_root_for(Path::new("relative/path")).is_err());
+    }
+
+    /// A junction inside an otherwise cleanable directory must be refused,
+    /// not renamed: moving the link would carry it away, and its target must
+    /// stay untouched either way.
+    #[cfg(windows)]
+    #[test]
+    fn junctions_are_refused_and_their_target_survives() {
+        let f = fixture();
+        let outside = f.data.join("precious");
+        std::fs::create_dir_all(&outside).unwrap();
+        fs::write(outside.join("keep.txt"), b"precious-data").unwrap();
+
+        let link = f.data.join("cache-link");
+        let made = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(&link)
+            .arg(&outside)
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false);
+        if !made {
+            return; // junction creation unavailable in this environment
+        }
+
+        let report = clean(&f, &[&link], 7);
+        assert_eq!(report.moved_count, 0, "a junction must never be moved");
+        assert_eq!(report.skipped.len(), 1);
+        assert!(link.exists(), "the junction itself is left in place");
+        assert_eq!(
+            fs::read(outside.join("keep.txt")).unwrap(),
+            b"precious-data",
+            "the junction target must be untouched"
+        );
+    }
+
+    /// Directory sizing must not descend through a junction, or a link back
+    /// to an ancestor would recurse until the stack gives out.
+    #[cfg(windows)]
+    #[test]
+    fn dir_size_does_not_follow_junctions() {
+        let dir = tempfile::tempdir().unwrap();
+        let tree = dir.path().join("tree");
+        fs::create_dir_all(&tree).unwrap();
+        fs::write(tree.join("a.bin"), vec![0u8; 64]).unwrap();
+
+        let loop_link = tree.join("loop");
+        let made = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(&loop_link)
+            .arg(&tree) // points at its own parent
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false);
+        if !made {
+            return;
+        }
+        assert_eq!(dir_size(&tree), 64, "linked content must not be counted");
     }
 
     #[cfg(windows)]

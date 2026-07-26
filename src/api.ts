@@ -39,6 +39,7 @@ export const api = {
   findDuplicates: (minSize: number) =>
     invoke<DuplicateSet[]>("find_duplicates", { minSize }),
   updateProfiles: () => invoke<string>("update_profiles"),
+  profileUpdatesAvailable: () => invoke<boolean>("profile_updates_available"),
   getSettingValue: (key: string) =>
     invoke<string | null>("get_setting_value", { key }),
   setSettingValue: (key: string, value: string) =>

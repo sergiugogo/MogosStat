@@ -17,6 +17,7 @@ use ntfs::structured_values::NtfsFileNamespace;
 use ntfs::Ntfs;
 
 use super::types::{FileNode, ScanError, ScanIssue, ScanProgress, ScanResult};
+use crate::cleaner::forbidden::FILE_ATTRIBUTE_REPARSE_POINT;
 
 const PROGRESS_EVERY: u64 = 65_536;
 /// The MFT record number of the volume root directory.
@@ -294,7 +295,11 @@ pub(crate) fn assemble(
             accessed: entry.accessed,
             created: entry.created,
             attributes: entry.attributes,
-            is_symlink: false,
+            // The MFT has no lstat to consult, but the record's attributes
+            // carry the reparse bit. Deriving it here (rather than leaving
+            // it false) keeps the cleaner's junction refusal working on the
+            // MFT fast path, not just the walker path.
+            is_symlink: entry.attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0,
         });
         reachable += 1;
         if entry.is_dir {
@@ -389,6 +394,24 @@ mod tests {
             .position(|n| n.name == "notepad.exe")
             .unwrap() as u32;
         assert_eq!(result.full_path(exe), "C:\\Windows\\notepad.exe");
+    }
+
+    /// The reparse bit must survive assembly: the cleaner refuses junctions
+    /// on the strength of it, and the MFT path has no lstat to fall back on.
+    #[test]
+    fn reparse_points_are_flagged_as_symlinks() {
+        let mut entries = HashMap::new();
+        entries.insert(ROOT_RECORD, entry(".", ROOT_RECORD, true, 0));
+        entries.insert(100, entry("plain", ROOT_RECORD, true, 0));
+        let mut junction = entry("junction", ROOT_RECORD, true, 0);
+        junction.attributes = FILE_ATTRIBUTE_REPARSE_POINT;
+        entries.insert(101, junction);
+
+        let result = assemble(entries, "C:\\", Vec::new());
+        let plain = result.nodes.iter().find(|n| n.name == "plain").unwrap();
+        let link = result.nodes.iter().find(|n| n.name == "junction").unwrap();
+        assert!(!plain.is_symlink);
+        assert!(link.is_symlink, "reparse bit must set is_symlink");
     }
 
     #[test]

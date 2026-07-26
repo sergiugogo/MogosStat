@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { api } from "../api";
 import type { DuplicateProgress, DuplicateSet } from "../types";
 import { formatBytes, formatCount } from "../format";
+import { Empty } from "./ui";
 
 interface Props {
   /** Whether a scan is loaded (duplicates search needs one). */
@@ -43,91 +44,91 @@ export default function Duplicates({ hasScan }: Props) {
 
   return (
     <>
-      <div className="filters">
-        Minimum file size:
-        <select
-          value={minSize}
-          disabled={running}
-          onChange={(e) => setMinSize(Number(e.target.value))}
-        >
-          <option value={1024 * 1024}>1 MB</option>
-          <option value={10 * 1024 * 1024}>10 MB</option>
-          <option value={100 * 1024 * 1024}>100 MB</option>
-        </select>
-        <button onClick={run} disabled={running || !hasScan}>
-          {running ? "Comparing..." : "Find duplicates"}
+      <div className="row">
+        <span className="field">
+          <label htmlFor="dup-min">Minimum file size</label>
+          <select
+            id="dup-min"
+            value={minSize}
+            disabled={running}
+            onChange={(e) => setMinSize(Number(e.target.value))}
+          >
+            <option value={1024 * 1024}>1 MB</option>
+            <option value={10 * 1024 * 1024}>10 MB</option>
+            <option value={100 * 1024 * 1024}>100 MB</option>
+          </select>
+        </span>
+        <button className="btn btn-sm" onClick={run} disabled={running || !hasScan}>
+          {running ? "Comparing" : "Find duplicates"}
         </button>
         {running && progress && (
-          <span>
-            hashed {formatCount(progress.hashed)} of{" "}
-            {formatCount(progress.total)} samples
+          <span className="progress-line">
+            <span className="spinner" />
+            hashed {formatCount(progress.hashed)} of {formatCount(progress.total)}
           </span>
         )}
-        {error && <span style={{ color: "var(--keep)" }}>⚠ {error}</span>}
-        {!hasScan && <span>Run a scan first.</span>}
+        {!hasScan && <span className="muted">Run a scan first.</span>}
       </div>
-      {sets !== null && (
-        <div className="free-banner">
-          {sets.length === 0 ? (
-            <>No confirmed duplicates at this size threshold.</>
-          ) : (
-            <>
-              <b>{formatBytes(wastedTotal)}</b> wasted across{" "}
-              {formatCount(sets.length)} duplicate set
-              {sets.length === 1 ? "" : "s"} (SHA-256 confirmed). The first
-              copy in each set is the suggested keeper; remove the others
-              manually in Explorer for now.
-            </>
-          )}
+
+      {error && (
+        <div className="banner banner-warn" role="alert">
+          <div className="banner-body">{error}</div>
         </div>
       )}
-      <div className="rec-list">
+
+      {sets !== null && sets.length > 0 && (
+        <div className="banner">
+          <div className="banner-body">
+            <strong>{formatBytes(wastedTotal)}</strong> wasted across{" "}
+            {formatCount(sets.length)} duplicate set
+            {sets.length === 1 ? "" : "s"}, confirmed by SHA-256. The first copy
+            in each set is the suggested keeper; remove the others in Explorer
+            for now.
+          </div>
+        </div>
+      )}
+
+      <div className="scroll-list">
         {(sets ?? []).map((set) => (
-          <div
-            key={set.sha256}
-            className="rec-card"
-            style={{ borderLeftColor: "var(--caution)" }}
-          >
-            <div className="rec-head">
-              <span className="rec-app">
-                {set.files.length} identical copies × {formatBytes(set.size)}
+          <article key={set.sha256} className="item-card" data-tier="caution">
+            <div className="item-head">
+              <span className="item-title">
+                {set.files.length} identical copies of {formatBytes(set.size)}
               </span>
-              <span className="rec-size">
-                {formatBytes(set.wasted)} wasted
-              </span>
+              <span className="item-size">{formatBytes(set.wasted)} wasted</span>
             </div>
-            <div className="rec-meta">
+            <div className="item-meta">
               {set.files.map((f, i) => (
                 <div key={f.node}>
-                  {i === 0 ? (
-                    <span
-                      className="badge"
-                      style={{ background: "var(--safe)", marginRight: 6 }}
-                    >
-                      keep
-                    </span>
-                  ) : (
-                    <span
-                      className="badge"
-                      style={{ background: "var(--unknown)", marginRight: 6 }}
-                    >
-                      copy
-                    </span>
-                  )}
+                  <span className="confidence">{i === 0 ? "keep" : "copy"}</span>{" "}
                   {f.path}{" "}
-                  <a
-                    style={{ color: "var(--accent)", cursor: "pointer" }}
-                    onClick={() =>
-                      api.openInExplorer(f.path).catch(() => undefined)
-                    }
+                  <button
+                    className="btn btn-quiet btn-sm"
+                    onClick={() => api.openInExplorer(f.path).catch(() => undefined)}
                   >
-                    show
-                  </a>
+                    Show
+                  </button>
                 </div>
               ))}
             </div>
-          </div>
+          </article>
         ))}
+        {sets !== null && sets.length === 0 && (
+          <Empty title="No duplicates found">
+            <p>
+              Nothing above {formatBytes(minSize)} has an identical twin. Try a
+              smaller threshold to widen the search.
+            </p>
+          </Empty>
+        )}
+        {sets === null && !running && hasScan && (
+          <Empty title="Find duplicate files">
+            <p>
+              Candidates are matched by size, then confirmed byte-for-byte with
+              SHA-256, so a match is never a guess.
+            </p>
+          </Empty>
+        )}
       </div>
     </>
   );

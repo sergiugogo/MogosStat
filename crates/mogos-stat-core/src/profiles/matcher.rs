@@ -156,21 +156,21 @@ mod tests {
     use super::*;
 
     fn engine() -> ProfileEngine {
-        std::env::set_var("DISKSIGHT_TEST_LAD", r"C:\Users\test\AppData\Local");
+        std::env::set_var("MOGOSTAT_TEST_LAD", r"C:\Users\test\AppData\Local");
         let yaml = r#"
 app: { name: "Google Chrome", id: "google-chrome" }
 paths:
-  - pattern: '%DISKSIGHT_TEST_LAD%/Google/Chrome/User Data/*/Cache/**'
+  - pattern: '%MOGOSTAT_TEST_LAD%/Google/Chrome/User Data/*/Cache/**'
     classification: safe
     category: cache
     description: "HTTP cache."
     confidence: verified
-  - pattern: '%DISKSIGHT_TEST_LAD%/Google/Chrome/User Data/*/Bookmarks'
+  - pattern: '%MOGOSTAT_TEST_LAD%/Google/Chrome/User Data/*/Bookmarks'
     classification: keep
     category: data
     description: "Bookmarks."
     confidence: verified
-  - pattern: '%DISKSIGHT_TEST_LAD%/Google/Chrome/**'
+  - pattern: '%MOGOSTAT_TEST_LAD%/Google/Chrome/**'
     classification: caution
     category: data
     description: "Other Chrome data."

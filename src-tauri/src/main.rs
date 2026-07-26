@@ -3,13 +3,13 @@
 mod commands;
 mod state;
 
-use disksight_core::profiles::{parser, ProfileEngine};
 use include_dir::{include_dir, Dir};
+use mogos_stat_core::profiles::{parser, ProfileEngine};
 use tauri::Manager;
 
 /// App profiles are embedded at compile time so the binary is self-contained;
 /// updated profiles downloaded by the user are layered on top from
-/// `%LOCALAPPDATA%\DiskSight\profiles` (same app id wins).
+/// `%LOCALAPPDATA%\MogosStat\profiles` (same app id wins).
 static PROFILES: Dir = include_dir!("$CARGO_MANIFEST_DIR/../profiles");
 
 pub fn embedded_sources() -> Vec<(String, String)> {
@@ -32,7 +32,7 @@ pub fn embedded_sources() -> Vec<(String, String)> {
 pub fn override_profiles_dir() -> Option<std::path::PathBuf> {
     std::env::var("LOCALAPPDATA").ok().map(|d| {
         std::path::PathBuf::from(d)
-            .join("DiskSight")
+            .join("MogosStat")
             .join("profiles")
     })
 }
@@ -78,12 +78,12 @@ fn load_engine() -> ProfileEngine {
     ProfileEngine::compile(profiles).expect("bundled profiles must compile")
 }
 
-fn open_db() -> Option<disksight_core::db::Db> {
+fn open_db() -> Option<mogos_stat_core::db::Db> {
     let dir = std::env::var("LOCALAPPDATA").ok()?;
     let path = std::path::PathBuf::from(dir)
-        .join("DiskSight")
-        .join("disksight.db");
-    match disksight_core::db::Db::open(&path) {
+        .join("MogosStat")
+        .join("mogostat.db");
+    match mogos_stat_core::db::Db::open(&path) {
         Ok(db) => Some(db),
         Err(e) => {
             eprintln!("scan history unavailable: {e}");
@@ -96,12 +96,12 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
     use tauri::menu::{Menu, MenuItem};
     use tauri::tray::TrayIconBuilder;
 
-    let open = MenuItem::with_id(app, "open", "Open DiskSight", true, None::<&str>)?;
-    let quit = MenuItem::with_id(app, "quit", "Quit DiskSight", true, None::<&str>)?;
+    let open = MenuItem::with_id(app, "open", "Open Mogo's Stat", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "Quit Mogo's Stat", true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&open, &quit])?;
-    TrayIconBuilder::with_id("disksight-tray")
+    TrayIconBuilder::with_id("mogostat-tray")
         .icon(app.default_window_icon().expect("window icon").clone())
-        .tooltip("DiskSight")
+        .tooltip("Mogo's Stat")
         .menu(&menu)
         .on_menu_event(|app, event| match event.id.as_ref() {
             "open" => {
@@ -154,10 +154,10 @@ fn spawn_space_monitor(app: tauri::AppHandle) {
                         let _ = app
                             .notification()
                             .builder()
-                            .title("DiskSight: low disk space")
+                            .title("Mogo's Stat: low disk space")
                             .body(format!(
                                 "{mount} is down to {} free (alert threshold {threshold_gb} GB). \
-                                 Open DiskSight to find what to clean.",
+                                 Open Mogo's Stat to find what to clean.",
                                 commands::human_bytes(disk.available_space()),
                             ))
                             .show();
@@ -195,6 +195,7 @@ fn main() {
             commands::export_json,
             commands::export_html,
             commands::update_profiles,
+            commands::profile_updates_available,
             commands::get_apps,
             commands::export_csv,
             commands::access_times_reliable,
@@ -219,5 +220,5 @@ fn main() {
             }
         })
         .run(tauri::generate_context!())
-        .expect("error while running DiskSight");
+        .expect("error while running Mogo's Stat");
 }

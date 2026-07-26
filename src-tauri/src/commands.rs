@@ -2,14 +2,14 @@
 
 use std::sync::Arc;
 
-use disksight_core::analyzer::duplicates::{self, DuplicateOptions, DuplicateSet};
-use disksight_core::analyzer::reports::{self, FileQuery, RecommendationGroup, Summary, TopFile};
-use disksight_core::cleaner::quarantine::{
+use mogos_stat_core::analyzer::duplicates::{self, DuplicateOptions, DuplicateSet};
+use mogos_stat_core::analyzer::reports::{self, FileQuery, RecommendationGroup, Summary, TopFile};
+use mogos_stat_core::cleaner::quarantine::{
     self as quarantine, BatchView, CleanReport, CleanRequest, ItemOutcome, PurgeSummary,
     SkippedPath,
 };
-use disksight_core::profiles::{detector, Classification, Confidence, RuleCategory};
-use disksight_core::{scan_auto, Classifier, ScanOptions};
+use mogos_stat_core::profiles::{detector, Classification, Confidence, RuleCategory};
+use mogos_stat_core::{scan_auto, Classifier, ScanOptions};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
 
@@ -133,7 +133,7 @@ pub fn get_scan_history(
     root: Option<String>,
     limit: usize,
     state: State<'_, AppState>,
-) -> Result<Vec<disksight_core::db::ScanRecord>, String> {
+) -> Result<Vec<mogos_stat_core::db::ScanRecord>, String> {
     let Some(db) = &state.db else {
         return Ok(Vec::new());
     };
@@ -179,7 +179,7 @@ pub async fn get_treemap(
     if root as usize >= analyzed.result.nodes.len() {
         return Err("invalid node id".into());
     }
-    let use_access = disksight_core::last_access_times_reliable();
+    let use_access = mogos_stat_core::last_access_times_reliable();
     tauri::async_runtime::spawn_blocking(move || {
         build_treemap(
             &analyzed,
@@ -196,7 +196,7 @@ pub async fn get_treemap(
 
 fn build_treemap(
     analyzed: &AnalyzedScan,
-    engine: &disksight_core::ProfileEngine,
+    engine: &mogos_stat_core::ProfileEngine,
     idx: u32,
     depth: u32,
     max_children: usize,
@@ -371,7 +371,7 @@ pub async fn query_files(
 /// false the UI ages files by modified time and says so.
 #[tauri::command]
 pub fn access_times_reliable() -> bool {
-    disksight_core::last_access_times_reliable()
+    mogos_stat_core::last_access_times_reliable()
 }
 
 #[derive(Serialize)]
@@ -435,7 +435,7 @@ pub async fn export_csv(state: State<'_, AppState>) -> Result<String, String> {
         .map_err(|e| e.to_string())?
 }
 
-/// A fresh `disksight-<stamp>.<ext>` path in Downloads (temp dir fallback);
+/// A fresh `mogostat-<stamp>.<ext>` path in Downloads (temp dir fallback);
 /// same-second exports get a numeric suffix instead of overwriting.
 fn export_path(extension: &str) -> std::path::PathBuf {
     let dir = std::env::var("USERPROFILE")
@@ -444,10 +444,10 @@ fn export_path(extension: &str) -> std::path::PathBuf {
         .filter(|d| d.exists())
         .unwrap_or_else(std::env::temp_dir);
     let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
-    let mut out_path = dir.join(format!("disksight-{stamp}.{extension}"));
+    let mut out_path = dir.join(format!("mogostat-{stamp}.{extension}"));
     let mut n = 1;
     while out_path.exists() {
-        out_path = dir.join(format!("disksight-{stamp}-{n}.{extension}"));
+        out_path = dir.join(format!("mogostat-{stamp}-{n}.{extension}"));
         n += 1;
     }
     out_path
@@ -455,7 +455,7 @@ fn export_path(extension: &str) -> std::path::PathBuf {
 
 fn write_csv(
     analyzed: &AnalyzedScan,
-    engine: &disksight_core::ProfileEngine,
+    engine: &mogos_stat_core::ProfileEngine,
 ) -> Result<String, String> {
     use std::io::Write;
 
@@ -572,7 +572,7 @@ pub(crate) fn human_bytes(bytes: u64) -> String {
     }
 }
 
-fn build_html_report(analyzed: &AnalyzedScan, engine: &disksight_core::ProfileEngine) -> String {
+fn build_html_report(analyzed: &AnalyzedScan, engine: &mogos_stat_core::ProfileEngine) -> String {
     use std::fmt::Write;
 
     let summary = reports::summarize(engine, &analyzed.result, &analyzed.classified);
@@ -592,7 +592,7 @@ fn build_html_report(analyzed: &AnalyzedScan, engine: &disksight_core::ProfileEn
     let mut html = String::new();
     let _ = write!(
         html,
-        r#"<!doctype html><html><head><meta charset="utf-8"><title>DiskSight report: {root}</title>
+        r#"<!doctype html><html><head><meta charset="utf-8"><title>Mogo's Stat report: {root}</title>
 <style>
 body{{font-family:'Segoe UI',system-ui,sans-serif;margin:2rem auto;max-width:960px;color:#1c2330;padding:0 1rem}}
 h1{{font-size:1.4rem}} h2{{font-size:1.1rem;margin-top:2rem}}
@@ -607,7 +607,7 @@ td.num,th.num{{text-align:right;white-space:nowrap}}
 .card b{{font-size:1.15rem}} .card div{{font-size:.75rem;color:#5a6478}}
 footer{{margin-top:2.5rem;font-size:.75rem;color:#8a93a6}}
 </style></head><body>
-<h1>DiskSight report</h1>
+<h1>Mogo's Stat report</h1>
 <p>{root} scanned {date} in {dur:.1}s</p>
 <div class="cards">
 <div class="card"><b>{total_h}</b><div>total scanned</div></div>
@@ -674,18 +674,47 @@ footer{{margin-top:2.5rem;font-size:.75rem;color:#8a93a6}}
     }
     let _ = write!(
         html,
-        "</table><footer>Generated by DiskSight. Unknown files are always classified keep; \
+        "</table><footer>Generated by Mogo's Stat. Unknown files are always classified keep; \
          cleaning moves files to quarantine before any permanent deletion.</footer></body></html>"
     );
     html
 }
 
+/// Read a response body with a hard byte ceiling, so a hostile or broken
+/// server cannot stream until memory runs out.
+fn read_capped(resp: ureq::Response, limit: usize, what: &str) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    let mut buf = Vec::new();
+    resp.into_reader()
+        .take(limit as u64 + 1)
+        .read_to_end(&mut buf)
+        .map_err(|e| format!("cannot read {what}: {e}"))?;
+    if buf.len() > limit {
+        return Err(format!("{what} is larger than {limit} bytes; refusing"));
+    }
+    Ok(buf)
+}
+
 /// Download updated app profiles from the configured index URL into the
-/// override directory. The whole layered set is validated (parse + glob
-/// compile) BEFORE anything is written, so a bad update can never brick the
-/// engine; changes apply on the next launch.
+/// override directory.
+///
+/// A profile decides which paths are classified `safe`, and everything
+/// `safe` is offered for one-click cleaning, so an attacker who chooses the
+/// profile set chooses what gets deleted. Downloads are therefore accepted
+/// only when: the URL is https, the index carries a valid signature from
+/// this build's profile key, and each file matches the SHA-256 the signed
+/// index commits to. See `mogos_stat_core::profiles::update`.
+///
+/// The verified set is then parse + glob-compile checked BEFORE anything is
+/// written, so a valid-but-broken update cannot brick the engine either.
+/// Changes apply on the next launch.
 #[tauri::command]
 pub async fn update_profiles(state: State<'_, AppState>) -> Result<String, String> {
+    use mogos_stat_core::profiles::update;
+
+    // Fail before touching the network if this build cannot verify anything.
+    update::trusted_key().map_err(|e| e.to_string())?;
+
     let url = {
         let db = state.db()?;
         let db = db.lock().unwrap();
@@ -696,63 +725,72 @@ pub async fn update_profiles(state: State<'_, AppState>) -> Result<String, Strin
                 "no update source configured; set profile_update_url in settings".to_string()
             })?
     };
+    update::require_https(&url).map_err(|e| e.to_string())?;
 
     tauri::async_runtime::spawn_blocking(move || {
-        #[derive(serde::Deserialize)]
-        struct IndexEntry {
-            name: String,
-            url: String,
-        }
-        let index: Vec<IndexEntry> = ureq::get(&url)
+        // The detached signature lives beside the index. Fetching it first
+        // means a server that cannot produce one costs us nothing else.
+        let sig_url = format!("{url}.sig");
+        let signature = ureq::get(&sig_url)
             .call()
-            .map_err(|e| format!("cannot fetch profile index: {e}"))?
-            .into_json()
-            .map_err(|e| format!("profile index is not valid JSON: {e}"))?;
-        if index.len() > 200 {
-            return Err("profile index is implausibly large; refusing".into());
-        }
+            .map_err(|e| format!("cannot fetch the index signature: {e}"))
+            .and_then(|r| read_capped(r, 512, "the index signature"))
+            .and_then(|b| String::from_utf8(b).map_err(|e| e.to_string()))?;
+
+        let index_bytes = ureq::get(&url)
+            .call()
+            .map_err(|e| format!("cannot fetch profile index: {e}"))
+            .and_then(|r| read_capped(r, 512 * 1024, "the profile index"))?;
+
+        // Everything past this line is attributable to the profile key.
+        let index = update::verify_index(&index_bytes, &signature).map_err(|e| e.to_string())?;
 
         let mut downloaded: Vec<(String, String)> = Vec::new();
-        for entry in &index {
-            let safe_name = entry.name.to_ascii_lowercase();
-            if !safe_name.ends_with(".yaml")
-                || safe_name.contains('/')
-                || safe_name.contains('\\')
-                || safe_name.contains("..")
-            {
-                return Err(format!("refusing suspicious profile name '{}'", entry.name));
-            }
-            let text = ureq::get(&entry.url)
+        for entry in &index.profiles {
+            // Re-checked here even though verify_index validated the whole
+            // index: this is the value actually used to build the path.
+            let name = update::safe_profile_name(&entry.name).map_err(|e| e.to_string())?;
+            let bytes = ureq::get(&entry.url)
                 .call()
-                .map_err(|e| format!("cannot fetch {}: {e}", entry.name))?
-                .into_string()
-                .map_err(|e| format!("cannot read {}: {e}", entry.name))?;
-            downloaded.push((entry.name.clone(), text));
+                .map_err(|e| format!("cannot fetch {name}: {e}"))
+                .and_then(|r| read_capped(r, 1024 * 1024, name))?;
+            update::verify_profile_bytes(entry, &bytes).map_err(|e| e.to_string())?;
+            let text = String::from_utf8(bytes)
+                .map_err(|_| format!("{name} is not valid UTF-8; refusing"))?;
+            downloaded.push((name.to_string(), text));
         }
 
         // Validate the exact set the next launch would load.
-        let layered = disksight_core::profiles::parser::layer_sources(
+        let layered = mogos_stat_core::profiles::parser::layer_sources(
             &crate::embedded_sources(),
             &downloaded,
         );
-        let profiles = disksight_core::profiles::parser::parse_profiles(&layered)
+        let profiles = mogos_stat_core::profiles::parser::parse_profiles(&layered)
             .map_err(|e| format!("update rejected, profiles do not parse: {e}"))?;
-        disksight_core::ProfileEngine::compile(profiles)
+        mogos_stat_core::ProfileEngine::compile(profiles)
             .map_err(|e| format!("update rejected, patterns do not compile: {e}"))?;
 
         let dir = crate::override_profiles_dir()
             .ok_or_else(|| "cannot locate the profile override directory".to_string())?;
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         for (name, text) in &downloaded {
+            // `name` passed safe_profile_name, so this join stays inside dir.
             std::fs::write(dir.join(name), text).map_err(|e| e.to_string())?;
         }
         Ok(format!(
-            "{} profile(s) updated; restart DiskSight to apply them",
+            "{} signed profile(s) updated; restart Mogo's Stat to apply them",
             downloaded.len()
         ))
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// Whether this build carries a profile-signing key, so the UI can disable
+/// the update button instead of offering an action that always fails.
+#[tauri::command]
+pub fn profile_updates_available() -> bool {
+    mogos_stat_core::profiles::update::updates_available()
 }
 
 /// Serialize a unit enum through serde, so CSV and IPC always agree on the
@@ -977,6 +1015,19 @@ pub fn set_grace_days(days: u32, state: State<'_, AppState>) -> Result<(), Strin
         .map_err(|e| e.to_string())
 }
 
+/// `%SystemRoot%\explorer.exe`, falling back to the documented default when
+/// the variable is missing rather than to a relative name.
+#[cfg(windows)]
+fn explorer_path() -> std::path::PathBuf {
+    let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_string());
+    std::path::PathBuf::from(root).join("explorer.exe")
+}
+
+#[cfg(not(windows))]
+fn explorer_path() -> std::path::PathBuf {
+    std::path::PathBuf::from("explorer")
+}
+
 /// Open Windows Explorer with the given file/folder selected.
 /// Read-only from the filesystem's perspective, Phase 1 never modifies disk.
 #[tauri::command]
@@ -984,7 +1035,11 @@ pub fn open_in_explorer(path: String) -> Result<(), String> {
     if !std::path::Path::new(&path).exists() {
         return Err("path no longer exists".into());
     }
-    let mut cmd = std::process::Command::new("explorer");
+    // Absolute path, never a bare name: CreateProcess searches the current
+    // directory ahead of most of PATH, so `Command::new("explorer")` runs a
+    // planted explorer.exe if the app was ever launched from a directory an
+    // attacker can write to.
+    let mut cmd = std::process::Command::new(explorer_path());
     #[cfg(windows)]
     {
         // The path must be quoted inside the /select argument or Explorer

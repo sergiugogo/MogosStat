@@ -7,30 +7,32 @@ import type {
   CleanReport,
   RecommendationGroup,
 } from "../types";
-import { formatBytes, formatCount, RISK_COLORS } from "../format";
+import { formatBytes, formatCount, TIER_LABELS } from "../format";
+import { RiskChip } from "./ui";
 
 interface Props {
   groups: RecommendationGroup[];
   apps: AppInfo[];
   usage: Record<string, AppUsage>;
+  /** Fill the detail panel without leaving this view. */
+  onSelect: (nodeId: number) => void;
+  /** Jump to the map focused on this group's location. */
   onInspect: (nodeId: number) => void;
   /** Re-run the scan after a cleanup so sizes reflect reality again. */
   onRescan: () => void;
 }
 
-const LABELS: Record<Classification, string> = {
-  safe: "Safe to delete",
-  caution: "Review first",
-  keep: "Keep",
-};
+const FILTERS: (Classification | "all")[] = ["all", "safe", "caution", "keep"];
 
 export default function Recommendations({
   groups,
   apps,
   usage,
+  onSelect,
   onInspect,
   onRescan,
 }: Props) {
+  const [selected, setSelected] = useState<string | null>(null);
   const installed = useMemo(
     () => new Map(apps.map((a) => [a.id, a.installed])),
     [apps],
@@ -61,9 +63,7 @@ export default function Recommendations({
     setConfirming(null);
     setCleanError(null);
     try {
-      setReport(
-        await api.cleanNodes(g.top_nodes, `${g.app_name}: ${g.description}`),
-      );
+      setReport(await api.cleanNodes(g.top_nodes, `${g.app_name}: ${g.description}`));
     } catch (e) {
       setCleanError(String(e));
     } finally {
@@ -74,152 +74,173 @@ export default function Recommendations({
   return (
     <>
       {report ? (
-        <div className="free-banner">
-          Moved <b>{formatBytes(report.moved_bytes)}</b> (
-          {formatCount(report.moved_count)} item
-          {report.moved_count === 1 ? "" : "s"}) to quarantine.
-          {report.skipped.length > 0 && (
-            <>
-              {" "}
-              {report.skipped.length} skipped: {report.skipped[0].reason}
-              {report.skipped.length > 1 ? ", ..." : ""}
-            </>
-          )}{" "}
-          Disk space is freed when the quarantine purges. Sizes shown here are
-          now stale.{" "}
-          <button className="ghost" onClick={onRescan} disabled={cleaning}>
-            Rescan
-          </button>
+        <div className="banner banner-good" role="status">
+          <div className="banner-body">
+            Moved <strong>{formatBytes(report.moved_bytes)}</strong> in{" "}
+            {formatCount(report.moved_count)} item
+            {report.moved_count === 1 ? "" : "s"} to quarantine.
+            {report.skipped.length > 0 && (
+              <>
+                {" "}
+                {report.skipped.length} skipped, first reason:{" "}
+                {report.skipped[0].reason}
+              </>
+            )}{" "}
+            Space frees when quarantine purges, so the sizes below are now stale.
+          </div>
+          <div className="banner-actions">
+            <button className="btn btn-quiet btn-sm" onClick={onRescan} disabled={cleaning}>
+              Rescan
+            </button>
+          </div>
         </div>
       ) : (
-        <div className="free-banner">
-          You could free approximately <b>{formatBytes(safeTotal)}</b> by
-          removing verified-safe caches and temp files. Cleaning moves files to
-          quarantine first; nothing is permanently deleted until the grace
-          period passes.
+        <div className="banner">
+          <div className="banner-body">
+            About <strong>{formatBytes(safeTotal)}</strong> of verified-safe
+            caches and temporary files can go. Cleaning moves files to
+            quarantine first; nothing is permanently deleted until the grace
+            period passes.
+          </div>
         </div>
       )}
+
       {cleanError && (
-        <div className="filters" style={{ color: "var(--keep)" }}>
-          ⚠ {cleanError}
+        <div className="banner banner-warn" role="alert">
+          <div className="banner-body">{cleanError}</div>
         </div>
       )}
-      <div className="filters">
-        Show:
-        {(["all", "safe", "caution", "keep"] as const).map((f) => (
-          <button
-            key={f}
-            className="ghost"
-            style={
-              filter === f
-                ? { color: "var(--text)", borderColor: "var(--accent)" }
-                : undefined
-            }
-            onClick={() => setFilter(f)}
-          >
-            {f === "all" ? "All" : LABELS[f]}
-          </button>
-        ))}
+
+      <div className="row">
+        <div className="segmented" role="group" aria-label="Filter by risk">
+          {FILTERS.map((f) => (
+            <button
+              key={f}
+              aria-pressed={filter === f}
+              onClick={() => setFilter(f)}
+            >
+              {f === "all" ? "All" : TIER_LABELS[f]}
+            </button>
+          ))}
+        </div>
+        <span className="muted pushed">
+          {visible.length} group{visible.length === 1 ? "" : "s"}
+        </span>
       </div>
-      <div className="rec-list">
-        {visible.map((g) => (
-          <div
+
+      <div className="scroll-list">
+        {visible.map((g) => {
+          const selectable = g.top_nodes.length > 0;
+          // Clicking anywhere on the card fills the detail panel. The title is
+          // a real button so the same action is reachable by keyboard without
+          // nesting interactive elements inside an interactive container.
+          const select = () => {
+            if (!selectable) return;
+            setSelected(keyOf(g));
+            onSelect(g.top_nodes[0]);
+          };
+          return (
+          <article
             key={keyOf(g)}
-            className="rec-card"
-            style={{ borderLeftColor: RISK_COLORS[g.classification] }}
+            className="item-card"
+            data-tier={g.classification}
+            data-selectable={selectable}
+            data-selected={selected === keyOf(g)}
+            onClick={select}
           >
-            <div className="rec-head">
-              <span className="rec-app">{g.app_name}</span>
-              <span
-                className="badge"
-                style={{ background: RISK_COLORS[g.classification] }}
-              >
-                {LABELS[g.classification]}
-              </span>
+            <div className="item-head">
+              {selectable ? (
+                <button className="item-title as-text" onClick={select}>
+                  {g.app_name}
+                </button>
+              ) : (
+                <span className="item-title">{g.app_name}</span>
+              )}
+              <RiskChip tier={g.classification} short />
               <span className="confidence">{g.confidence}</span>
               {installed.get(g.app_id) === false && (
-                <span className="badge" style={{ background: "#7c5cbf" }}>
-                  orphaned: app not installed
-                </span>
+                <span className="confidence">app not installed</span>
               )}
               {usage[g.app_id] === "unused" && (
-                <span className="badge" style={{ background: "var(--unknown)" }}>
-                  you marked this app unused
-                </span>
+                <span className="confidence">marked unused</span>
               )}
-              <span className="rec-size">{formatBytes(g.total_size)}</span>
+              <span className="item-size">{formatBytes(g.total_size)}</span>
             </div>
-            <div className="rec-desc">{g.description}</div>
-            <div className="rec-meta">
-              {formatCount(g.file_count)} files · category: {g.category}
-              {g.typical_size ? ` · typical: ${g.typical_size}` : ""}
+            <p className="item-desc">{g.description}</p>
+            <div className="item-meta">
+              {formatCount(g.file_count)} files · {g.category}
+              {g.typical_size ? ` · typically ${g.typical_size}` : ""}
               {g.consequences && (
                 <>
                   <br />
-                  <b>If deleted:</b> {g.consequences}
+                  <strong>If deleted:</strong> {g.consequences}
                 </>
               )}
               {g.regeneration && (
                 <>
                   <br />
-                  <b>Regenerates:</b> {g.regeneration}
-                </>
-              )}
-              {g.top_nodes.length > 0 && (
-                <>
-                  <br />
-                  <a
-                    style={{ color: "var(--accent)", cursor: "pointer" }}
-                    onClick={() => onInspect(g.top_nodes[0])}
-                  >
-                    Inspect location{g.top_nodes.length > 1 ? "s" : ""} →
-                  </a>
+                  <strong>Comes back:</strong> {g.regeneration}
                 </>
               )}
             </div>
-            {g.classification !== "keep" && g.top_nodes.length > 0 && (
-              <div className="actions" style={{ marginTop: 10 }}>
-                {g.classification === "safe" ? (
-                  <button disabled={cleaning} onClick={() => clean(g)}>
-                    Clean (move to quarantine)
-                  </button>
-                ) : confirming === keyOf(g) ? (
-                  <>
-                    <span style={{ fontSize: 12, color: "var(--text-dim)" }}>
-                      This is review-first data. Sure?
-                    </span>
+            {/* Actions live inside the clickable card, so they stop the event
+                rather than also re-selecting it. */}
+            <div className="item-actions" onClick={(e) => e.stopPropagation()}>
+              {g.top_nodes.length > 0 && (
+                <button
+                  className="btn btn-quiet btn-sm"
+                  onClick={() => onInspect(g.top_nodes[0])}
+                >
+                  Show on map
+                </button>
+              )}
+              {g.classification !== "keep" && g.top_nodes.length > 0 && (
+                <>
+                  {g.classification === "safe" ? (
                     <button
-                      className="danger"
+                      className="btn btn-sm"
                       disabled={cleaning}
                       onClick={() => clean(g)}
                     >
                       Move to quarantine
                     </button>
+                  ) : confirming === keyOf(g) ? (
+                    <>
+                      <span className="muted" style={{ fontSize: "0.8125rem" }}>
+                        This is review-first data. Continue?
+                      </span>
+                      <button
+                        className="btn btn-danger btn-sm"
+                        disabled={cleaning}
+                        onClick={() => clean(g)}
+                      >
+                        Yes, quarantine it
+                      </button>
+                      <button
+                        className="btn btn-quiet btn-sm"
+                        disabled={cleaning}
+                        onClick={() => setConfirming(null)}
+                      >
+                        Cancel
+                      </button>
+                    </>
+                  ) : (
                     <button
-                      className="ghost"
+                      className="btn btn-quiet btn-sm"
                       disabled={cleaning}
-                      onClick={() => setConfirming(null)}
+                      onClick={() => setConfirming(keyOf(g))}
                     >
-                      Cancel
+                      Clean
                     </button>
-                  </>
-                ) : (
-                  <button
-                    className="ghost"
-                    disabled={cleaning}
-                    onClick={() => setConfirming(keyOf(g))}
-                  >
-                    Clean...
-                  </button>
-                )}
-              </div>
-            )}
-          </div>
-        ))}
+                  )}
+                </>
+              )}
+            </div>
+          </article>
+          );
+        })}
         {visible.length === 0 && (
-          <div className="empty">
-            <p>No matching recommendations for this scan.</p>
-          </div>
+          <p className="muted">No matching recommendations for this scan.</p>
         )}
       </div>
     </>

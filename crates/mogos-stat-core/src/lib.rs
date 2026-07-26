@@ -1,4 +1,4 @@
-//! disksight-core, the engine behind DiskSight.
+//! mogos-stat-core, the engine behind Mogo's Stat.
 //!
 //! Contains the filesystem scanner, the app-profile database (parsing,
 //! matching, app detection) and the classifier that turns a raw scan into

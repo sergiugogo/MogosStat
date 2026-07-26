@@ -1,6 +1,7 @@
 pub mod detector;
 pub mod matcher;
 pub mod parser;
+pub mod update;
 
 use serde::{Deserialize, Serialize};
 

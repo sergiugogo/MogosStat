@@ -1,5 +1,5 @@
 //! Local SQLite persistence: scan history (feeds trending/deltas) and
-//! key-value settings. Everything stays on the machine; DiskSight never
+//! key-value settings. Everything stays on the machine; Mogo's Stat never
 //! phones home.
 
 use std::path::Path;

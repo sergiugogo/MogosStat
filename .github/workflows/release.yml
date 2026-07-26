@@ -23,8 +23,65 @@ jobs:
         run: |
           cargo test --workspace
           npm test
+      # Two independent signatures, both optional, neither blocking the build.
+      #
+      # MOGOSTAT_PROFILE_PUBKEY is compiled in and is what profile updates are
+      # verified against. Without it the installer still builds, it just
+      # refuses profile updates outright rather than accepting unverified ones
+      # (crates/mogos-stat-core/src/profiles/update.rs).
+      #
+      # Authenticode needs the certificate in the runner's own store, so a
+      # thumbprint alone is not enough on a hosted runner: the PFX is imported
+      # here and the resulting thumbprint is passed as a config override,
+      # because Tauri reads it from the config rather than the environment.
       - name: Build installer
-        run: npm run tauri build
+        shell: pwsh
+        env:
+          MOGOSTAT_PROFILE_PUBKEY: ${{ secrets.MOGOSTAT_PROFILE_PUBKEY }}
+          WINDOWS_CERT_BASE64: ${{ secrets.WINDOWS_CERT_BASE64 }}
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
+          $extra = @()
+          if ($env:WINDOWS_CERT_BASE64) {
+            $pfx = Join-Path $env:RUNNER_TEMP "code-sign.pfx"
+            [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CERT_BASE64))
+            $pw = ConvertTo-SecureString $env:WINDOWS_CERT_PASSWORD -AsPlainText -Force
+            $cert = Import-PfxCertificate -FilePath $pfx -CertStoreLocation Cert:\CurrentUser\My -Password $pw
+            Remove-Item $pfx -Force
+            $cfg = @{ bundle = @{ windows = @{ certificateThumbprint = $cert.Thumbprint } } } |
+              ConvertTo-Json -Depth 5 -Compress
+            $extra = @("--config", $cfg)
+            Write-Host "Signing with certificate $($cert.Thumbprint)"
+          } else {
+            Write-Warning "No signing certificate configured; the MSI will be unsigned and SmartScreen will warn on install."
+          }
+          npm run tauri -- build @extra
+
+      - name: Note unverifiable build
+        env:
+          PUBKEY: ${{ secrets.MOGOSTAT_PROFILE_PUBKEY }}
+        shell: pwsh
+        run: |
+          if (-not $env:PUBKEY) {
+            Write-Warning "MOGOSTAT_PROFILE_PUBKEY is unset; this release cannot install profile updates."
+          }
+
+      # Checksums beside the installer, so a download can be verified
+      # independently of the transport it arrived over.
+      - name: Checksums
+        shell: pwsh
+        run: |
+          $paths = @(
+            "src-tauri/target/release/bundle/msi",
+            "target/release/bundle/msi"
+          ) | Where-Object { Test-Path $_ }
+          $msi = Get-ChildItem -Path $paths -Filter *.msi -ErrorAction SilentlyContinue
+          if (-not $msi) { throw "no MSI produced" }
+          $msi | ForEach-Object {
+            "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)"
+          } | Out-File -FilePath SHA256SUMS.txt -Encoding utf8
+          Get-Content SHA256SUMS.txt
+
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
@@ -33,3 +90,4 @@ jobs:
           files: |
             src-tauri/target/release/bundle/msi/*.msi
             target/release/bundle/msi/*.msi
+            SHA256SUMS.txt

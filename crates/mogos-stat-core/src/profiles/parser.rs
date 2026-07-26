@@ -20,7 +20,7 @@ pub enum ProfileError {
     #[error("failed to parse {path}: {source}")]
     Parse {
         path: String,
-        source: serde_yaml::Error,
+        source: serde_yaml_ng::Error,
     },
     #[error("profile '{0}' inherits from unknown template '{1}'")]
     UnknownTemplate(String, String),
@@ -33,7 +33,7 @@ pub enum ProfileError {
 pub fn parse_profiles(sources: &[(String, String)]) -> Result<Vec<Profile>, ProfileError> {
     let mut all: Vec<Profile> = Vec::new();
     for (name, yaml) in sources {
-        let profile: Profile = serde_yaml::from_str(yaml).map_err(|e| ProfileError::Parse {
+        let profile: Profile = serde_yaml_ng::from_str(yaml).map_err(|e| ProfileError::Parse {
             path: name.clone(),
             source: e,
         })?;
@@ -99,7 +99,9 @@ pub fn load_profiles_dir<P: AsRef<Path>>(dir: P) -> Result<Vec<Profile>, Profile
 /// Cheap app-id extraction, used to layer override profiles over embedded
 /// ones without resolving the whole set twice.
 pub fn peek_app_id(yaml: &str) -> Option<String> {
-    serde_yaml::from_str::<Profile>(yaml).ok().map(|p| p.app.id)
+    serde_yaml_ng::from_str::<Profile>(yaml)
+        .ok()
+        .map(|p| p.app.id)
 }
 
 /// Layer override sources over a base set: an override whose app id matches
@@ -230,9 +232,9 @@ paths:
 
     #[test]
     fn env_expansion_is_case_insensitive_and_fails_closed() {
-        std::env::set_var("DISKSIGHT_TEST_VAR", "C:/Users/test");
+        std::env::set_var("MOGOSTAT_TEST_VAR", "C:/Users/test");
         assert_eq!(
-            expand_env("%disksight_test_var%/x").as_deref(),
+            expand_env("%mogostat_test_var%/x").as_deref(),
             Some("C:/Users/test/x")
         );
         assert_eq!(expand_env("%DOES_NOT_EXIST_12345%/x"), None);

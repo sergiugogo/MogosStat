@@ -1,7 +1,7 @@
 use std::sync::{Arc, Mutex};
 
-use disksight_core::db::Db;
-use disksight_core::{ClassifiedScan, ProfileEngine, ScanResult};
+use mogos_stat_core::db::Db;
+use mogos_stat_core::{ClassifiedScan, ProfileEngine, ScanResult};
 
 /// A finished scan plus everything derived from it.
 pub struct AnalyzedScan {
@@ -35,7 +35,7 @@ impl AppState {
     pub fn db(&self) -> Result<Arc<Mutex<Db>>, String> {
         self.db
             .clone()
-            .ok_or_else(|| "the DiskSight database is unavailable; cleanup is disabled".into())
+            .ok_or_else(|| "the Mogo's Stat database is unavailable; cleanup is disabled".into())
     }
 
     pub fn current(&self) -> Result<Arc<AnalyzedScan>, String> {

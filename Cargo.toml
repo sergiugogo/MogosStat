@@ -1,21 +1,24 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/disksight-core",
-    "crates/disksight-cli",
+    "crates/mogos-stat-core",
+    "crates/mogos-stat-cli",
     "src-tauri",
 ]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.5.0"
 edition = "2021"
 license = "MIT"
-repository = "https://github.com/sergiumoduce/disksight"
+repository = "https://github.com/sergiugogo/MogosStat"
 
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-serde_yaml = "0.9"
+# serde_yaml 0.9 is unmaintained (RUSTSEC-2024-0320); serde_yaml_ng is the
+# maintained continuation with the same API. It parses profile YAML, which
+# on the update path is remote input, so staying on a maintained parser matters.
+serde_yaml_ng = "0.10"
 thiserror = "2"
 jwalk = "0.8"
 globset = "0.4"

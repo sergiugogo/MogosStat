@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { api } from "../api";
 import type { AppInfo, AppUsage, RecommendationGroup } from "../types";
 import { formatBytes } from "../format";
@@ -16,6 +16,16 @@ export default function AppsView({ apps, groups, usage, onUsageChange }: Props) 
   const [cleaning, setCleaning] = useState(false);
   const [updateStatus, setUpdateStatus] = useState<string | null>(null);
   const [updating, setUpdating] = useState(false);
+  // Profile updates only install when the build carries a signing key.
+  // Reflect that up front rather than offering a button that always fails.
+  const [updatesAvailable, setUpdatesAvailable] = useState(false);
+
+  useEffect(() => {
+    api
+      .profileUpdatesAvailable()
+      .then(setUpdatesAvailable)
+      .catch(() => setUpdatesAvailable(false));
+  }, []);
 
   /** Safe cache bytes and clean targets per app, from the current scan. */
   const safeByApp = useMemo(() => {
@@ -57,11 +67,16 @@ export default function AppsView({ apps, groups, usage, onUsageChange }: Props) 
   );
   return (
     <>
-      <div className="filters">
-        {apps.length} app profiles loaded
+      <div className="row">
+        <span className="muted">{apps.length} application profiles loaded</span>
         <button
-          className="ghost"
-          disabled={updating}
+          className="btn btn-quiet btn-sm"
+          disabled={updating || !updatesAvailable}
+          title={
+            updatesAvailable
+              ? "Download signed profile updates"
+              : "This build has no profile signing key, so updates cannot be verified"
+          }
           onClick={async () => {
             setUpdating(true);
             try {
@@ -73,62 +88,62 @@ export default function AppsView({ apps, groups, usage, onUsageChange }: Props) 
             }
           }}
         >
-          {updating ? "Updating..." : "Update profile database"}
+          {updating ? "Updating" : "Update profile database"}
         </button>
-        {updateStatus && <span>{updateStatus}</span>}
+        {!updatesAvailable && (
+          <span className="muted">signed updates unavailable in this build</span>
+        )}
+        {updateStatus && <span className="muted">{updateStatus}</span>}
       </div>
-      <div className="apps-grid">
-      {sorted.map((a) => {
-        const safe = safeByApp.get(a.id);
-        return (
-          <div key={a.id} className="app-card">
-            <div className="app-name">
-              {a.name}
-              <span className={`pill ${a.installed ? "on" : "off"}`}>
-                {a.installed ? "installed" : "not detected"}
-              </span>
-            </div>
-            <div className="app-desc">
-              {a.description ?? ""}
-              <br />
-              {a.rule_count} known path rules
-              {a.category ? ` · ${a.category}` : ""}
-            </div>
-            <div className="app-desc" style={{ marginTop: 8 }}>
-              Do you use it?{" "}
-              <select
-                value={usage[a.id] ?? ""}
-                onChange={(e) =>
-                  onUsageChange(
-                    a.id,
-                    e.target.value === "" ? null : (e.target.value as AppUsage),
-                  )
-                }
-              >
-                <option value="">No answer</option>
-                <option value="using">Yes, I use it</option>
-                <option value="unused">No, not anymore</option>
-              </select>
-            </div>
-            {safe && safe.size > 0 && (
-              <div className="actions" style={{ marginTop: 10 }}>
-                <button
-                  className="ghost"
-                  disabled={cleaning}
-                  onClick={() => cleanCaches(a)}
+      <div className="grid-cards">
+        {sorted.map((a) => {
+          const safe = safeByApp.get(a.id);
+          return (
+            <article key={a.id} className="item-card">
+              <div className="item-head">
+                <span className="item-title">{a.name}</span>
+                <span className={`pill ${a.installed ? "on" : "off"}`}>
+                  {a.installed ? "installed" : "not detected"}
+                </span>
+              </div>
+              <p className="item-meta">
+                {a.description ?? ""}
+                <br />
+                {a.rule_count} known path rules
+                {a.category ? ` · ${a.category}` : ""}
+              </p>
+              <div className="field" style={{ marginTop: "0.75rem" }}>
+                <label htmlFor={`use-${a.id}`}>Do you use it?</label>
+                <select
+                  id={`use-${a.id}`}
+                  value={usage[a.id] ?? ""}
+                  onChange={(e) =>
+                    onUsageChange(
+                      a.id,
+                      e.target.value === "" ? null : (e.target.value as AppUsage),
+                    )
+                  }
                 >
-                  Clean caches ({formatBytes(safe.size)})
-                </button>
+                  <option value="">No answer</option>
+                  <option value="using">Yes</option>
+                  <option value="unused">Not anymore</option>
+                </select>
               </div>
-            )}
-            {messages[a.id] && (
-              <div className="app-desc" style={{ marginTop: 6 }}>
-                {messages[a.id]}
-              </div>
-            )}
-          </div>
-        );
-      })}
+              {safe && safe.size > 0 && (
+                <div className="item-actions">
+                  <button
+                    className="btn btn-quiet btn-sm"
+                    disabled={cleaning}
+                    onClick={() => cleanCaches(a)}
+                  >
+                    Clean caches, {formatBytes(safe.size)}
+                  </button>
+                </div>
+              )}
+              {messages[a.id] && <p className="item-meta">{messages[a.id]}</p>}
+            </article>
+          );
+        })}
       </div>
     </>
   );

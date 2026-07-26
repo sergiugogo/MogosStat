@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import type { NodeDetails } from "../types";
 import { api } from "../api";
-import { formatBytes, formatCount, formatDate, riskColor, riskLabel } from "../format";
+import { formatBytes, formatCount, formatDate, tierOf } from "../format";
+import { RiskChip } from "./ui";
 
 interface Props {
   details: NodeDetails | null;
@@ -11,33 +12,34 @@ interface Props {
 export default function DetailPanel({ details, onNavigate }: Props) {
   const [actionError, setActionError] = useState<string | null>(null);
   useEffect(() => setActionError(null), [details]);
+
   if (!details) {
     return (
-      <div className="detail">
+      <>
         <h3>Nothing selected</h3>
-        <p style={{ fontSize: 12.5, color: "var(--text-dim)" }}>
-          Click any block in the treemap or any row in a table to see what it
-          is, which app owns it, and whether it is safe to delete.
+        <p className="prose" style={{ fontSize: "0.8125rem" }}>
+          Pick any block on the map or any row in a table to see what it is,
+          which application owns it, and whether it is safe to remove.
         </p>
-      </div>
+      </>
     );
   }
 
-  const color = riskColor(details.classification, details.unknown);
+  const tier = tierOf(details.classification, details.unknown);
   return (
-    <div className="detail">
+    <>
       <h3>{details.name}</h3>
       <div className="path">{details.path}</div>
 
-      <span className="badge" style={{ background: color }}>
-        {riskLabel(details.classification, details.unknown)}
-      </span>
-      {details.confidence && (
-        <span className="confidence" style={{ marginLeft: 8 }}>
-          {details.confidence}
-          {details.inherited ? " · inherited from folder" : ""}
-        </span>
-      )}
+      <div className="row" style={{ gap: "0.5rem" }}>
+        <RiskChip tier={tier} />
+        {details.confidence && (
+          <span className="confidence">
+            {details.confidence}
+            {details.inherited ? " · inherited" : ""}
+          </span>
+        )}
+      </div>
 
       <dl>
         <dt>Size</dt>
@@ -59,10 +61,10 @@ export default function DetailPanel({ details, onNavigate }: Props) {
           </>
         )}
 
-        <dt>What is this?</dt>
+        <dt>What is this</dt>
         <dd>
           {details.description ??
-            "These files don't match any known application pattern. They may be important, so DiskSight keeps unknown files by default."}
+            "This does not match any known application pattern. It may well be important, so Mogo's Stat keeps unrecognised files by default."}
         </dd>
 
         {details.consequences && (
@@ -86,7 +88,9 @@ export default function DetailPanel({ details, onNavigate }: Props) {
 
         <dt>Timestamps</dt>
         <dd>
-          Modified {formatDate(details.modified)} · Accessed {formatDate(details.accessed)}
+          Modified {formatDate(details.modified)}
+          <br />
+          Accessed {formatDate(details.accessed)}
           <br />
           Created {formatDate(details.created)}
         </dd>
@@ -94,14 +98,16 @@ export default function DetailPanel({ details, onNavigate }: Props) {
         {details.source && (
           <>
             <dt>Source</dt>
-            <dd style={{ wordBreak: "break-all", fontSize: 11.5 }}>{details.source}</dd>
+            <dd style={{ wordBreak: "break-all", fontSize: "0.6875rem" }}>
+              {details.source}
+            </dd>
           </>
         )}
       </dl>
 
-      <div className="actions">
+      <div className="item-actions">
         <button
-          className="ghost"
+          className="btn btn-quiet btn-sm"
           onClick={() =>
             api.openInExplorer(details.path).catch((e) => setActionError(String(e)))
           }
@@ -109,16 +115,19 @@ export default function DetailPanel({ details, onNavigate }: Props) {
           Open in Explorer
         </button>
         {details.is_dir && (
-          <button className="ghost" onClick={() => onNavigate(details.id)}>
-            View in treemap
+          <button
+            className="btn btn-quiet btn-sm"
+            onClick={() => onNavigate(details.id)}
+          >
+            Show on map
           </button>
         )}
       </div>
       {actionError && (
-        <div style={{ color: "var(--keep)", fontSize: 12, marginTop: 8 }}>
-          ⚠ {actionError}
-        </div>
+        <p className="banner banner-warn" style={{ marginTop: "0.75rem" }} role="alert">
+          {actionError}
+        </p>
       )}
-    </div>
+    </>
   );
 }

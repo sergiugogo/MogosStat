@@ -1,6 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { TreemapNode } from "../types";
-import { formatBytes, formatDate, riskColor, riskLabel, RISK_COLORS } from "../format";
+import {
+  ageColor,
+  AGE_STOPS,
+  formatBytes,
+  formatCount,
+  formatDate,
+  riskColor,
+  riskLabel,
+  TIER_SHORT,
+  type Tier,
+} from "../format";
 import { squarify, type LayoutRect } from "../lib/squarify";
 
 type Rect = LayoutRect<TreemapNode>;
@@ -12,34 +22,18 @@ interface Props {
   onSelect: (id: number) => void;
 }
 
-const HEADER = 16; // px reserved for a directory label at depth 1
+const HEADER = 18; // px reserved for a directory label at depth 1
 const PAD = 2;
+const PLOT_BG = "#1c1c1a";
+const PLOT_LINE = "#0f0f0e";
 
-/** Cool (recently used) to warm (untouched for years). */
-const AGE_STOPS: [number, string, string][] = [
-  [7, "#2563eb", "<1w"],
-  [30, "#3b82f6", "<1m"],
-  [90, "#2fa872", "<3m"],
-  [180, "#d9a13b", "<6m"],
-  [365, "#e07b39", "<1y"],
-  [730, "#c25450", "<2y"],
-  [Infinity, "#8f2f2f", "2y+"],
-];
-
-function ageColor(ageTs: number): string {
-  if (ageTs === 0) return RISK_COLORS.unknown;
-  const days = (Date.now() / 1000 - ageTs) / 86400;
-  for (const [limit, color] of AGE_STOPS) {
-    if (days < limit) return color;
-  }
-  return AGE_STOPS[AGE_STOPS.length - 1][1];
-}
+const TIERS: Tier[] = ["safe", "caution", "keep", "unknown"];
 
 /** Placeholder node for children too small or too numerous to render. */
 function otherNode(size: number): TreemapNode {
   return {
     id: -1,
-    name: "(other)",
+    name: "Other",
     size,
     is_dir: false,
     file_count: 0,
@@ -51,12 +45,20 @@ function otherNode(size: number): TreemapNode {
   };
 }
 
+/**
+ * The treemap draws on its own dark plane in both themes. That is a color
+ * decision, not a stylistic one: cells get down to a few pixels, far too
+ * small for a label, so tier color has to carry meaning unaided there. The
+ * dark plane is the surface where all four tiers clear 3:1 contrast.
+ */
 export default function Treemap({ root, onDrill, onSelect }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const rectsRef = useRef<Rect[]>([]);
   const [mode, setMode] = useState<ColorMode>("risk");
-  const [hover, setHover] = useState<{ x: number; y: number; node: TreemapNode } | null>(null);
+  const [hover, setHover] = useState<{ x: number; y: number; node: TreemapNode } | null>(
+    null,
+  );
 
   const colorOf = useCallback(
     (node: TreemapNode) =>
@@ -78,7 +80,7 @@ export default function Treemap({ root, onDrill, onSelect }: Props) {
     const ctx = canvas.getContext("2d")!;
     ctx.scale(dpr, dpr);
     ctx.clearRect(0, 0, width, height);
-    ctx.fillStyle = "#0d1015";
+    ctx.fillStyle = PLOT_BG;
     ctx.fillRect(0, 0, width, height);
 
     const items = root.children.filter((c) => c.size > 0);
@@ -92,7 +94,7 @@ export default function Treemap({ root, onDrill, onSelect }: Props) {
       drawBlock(ctx, r, colorOf(r.item));
 
       // Nested second level for directories, inside a header band.
-      if (r.item.is_dir && r.item.children.length > 0 && r.w > 60 && r.h > 44) {
+      if (r.item.is_dir && r.item.children.length > 0 && r.w > 60 && r.h > 46) {
         const kids = r.item.children.filter((c) => c.size > 0);
         const kidTotal = kids.reduce((s, c) => s + c.size, 0) + r.item.other_size;
         const inner = squarify(
@@ -136,29 +138,52 @@ export default function Treemap({ root, onDrill, onSelect }: Props) {
   }
 
   return (
-    <div className="treemap-wrap" ref={wrapRef}>
-      <div className="treemap-toolbar">
-        Color by:
-        <select value={mode} onChange={(e) => setMode(e.target.value as ColorMode)}>
-          <option value="risk">Risk</option>
-          <option value="age">Age</option>
-        </select>
-        {mode === "age" &&
-          AGE_STOPS.map(([, color, label]) => (
-            <span key={label}>
-              <span className="dot" style={{ background: color }} /> {label}
+    <div className="plot-shell">
+      {/* Controls sit above the plot rather than floating on it: an overlay
+          toolbar covers exactly the top-right cells, which is where the
+          largest directory labels land. */}
+      <div className="plot-controls">
+        <div className="segmented" role="group" aria-label="Color by">
+          <button aria-pressed={mode === "risk"} onClick={() => setMode("risk")}>
+            Risk
+          </button>
+          <button aria-pressed={mode === "age"} onClick={() => setMode("age")}>
+            Age
+          </button>
+        </div>
+        {mode === "risk" ? (
+          <div className="comp-legend">
+            {TIERS.map((t) => (
+              <span className="legend-item" key={t}>
+                <span className="glyph" data-tier={t} aria-hidden="true" />
+                <span className="legend-name">{TIER_SHORT[t]}</span>
+              </span>
+            ))}
+          </div>
+        ) : (
+          <div className="comp-legend">
+            <span className="legend-name">newer</span>
+            <span className="ramp" aria-hidden="true">
+              {AGE_STOPS.map((s) => (
+                <i key={s.label} style={{ background: s.color }} title={s.label} />
+              ))}
             </span>
-          ))}
+            <span className="legend-name">older</span>
+          </div>
+        )}
       </div>
+      <div className="plot-wrap" ref={wrapRef}>
       <canvas
         ref={canvasRef}
+        role="img"
+        aria-label={`Treemap of ${root.name}, ${formatBytes(root.size)}. Use the Largest files view for a table of the same data.`}
         onMouseMove={(e) => {
           const hit = hitTest(e);
           if (hit && hit.item.id >= 0) {
             const bounds = canvasRef.current!.getBoundingClientRect();
             setHover({
               x: Math.min(e.clientX - bounds.left + 14, bounds.width - 300),
-              y: Math.min(e.clientY - bounds.top + 14, bounds.height - 90),
+              y: Math.min(e.clientY - bounds.top + 14, bounds.height - 108),
               node: hit.item,
             });
           } else {
@@ -180,39 +205,60 @@ export default function Treemap({ root, onDrill, onSelect }: Props) {
           <div className="t-name">{hover.node.name}</div>
           <div>
             {formatBytes(hover.node.size)}
-            {hover.node.is_dir ? ` · ${hover.node.file_count.toLocaleString()} files` : ""}
+            {hover.node.is_dir
+              ? ` · ${formatCount(hover.node.file_count)} files`
+              : ""}
           </div>
-          <div className="t-dim">
+          <div className="t-meta">
             {riskLabel(hover.node.classification, hover.node.unknown)}
             {mode === "age" && hover.node.age_ts !== 0
               ? ` · last used ${formatDate(hover.node.age_ts)}`
               : ""}
-            {" · click to inspect"}
+          </div>
+          <div className="t-hint">
+            Click to inspect
             {hover.node.is_dir ? " · double-click to open" : ""}
           </div>
         </div>
       )}
+      </div>
     </div>
   );
 }
 
-function drawBlock(ctx: CanvasRenderingContext2D, r: Rect, color: string, nested = false) {
+function drawBlock(
+  ctx: CanvasRenderingContext2D,
+  r: Rect,
+  color: string,
+  nested = false,
+) {
   if (r.w < 1 || r.h < 1) return;
-  ctx.fillStyle = color + (nested ? "cc" : "99");
+  // Nested cells sit slightly more opaque so the parent reads as a container
+  // rather than as a fifth tier.
+  ctx.fillStyle = color + (nested ? "e0" : "b0");
   ctx.fillRect(r.x + 0.5, r.y + 0.5, Math.max(r.w - 1, 0.5), Math.max(r.h - 1, 0.5));
-  ctx.strokeStyle = "#0d1015";
+  ctx.strokeStyle = PLOT_LINE;
   ctx.lineWidth = 1;
   ctx.strokeRect(r.x + 0.5, r.y + 0.5, Math.max(r.w - 1, 0.5), Math.max(r.h - 1, 0.5));
 
-  if (!nested && r.w > 48 && r.h > 16) {
-    ctx.fillStyle = "rgba(255,255,255,0.92)";
-    ctx.font = "600 11px 'Segoe UI', sans-serif";
-    const label = `${r.item.name}  ${formatBytes(r.item.size)}`;
+  if (!nested && r.w > 54 && r.h > 18) {
     ctx.save();
     ctx.beginPath();
     ctx.rect(r.x + 4, r.y, r.w - 8, Math.min(HEADER, r.h));
     ctx.clip();
-    ctx.fillText(label, r.x + 6, r.y + 12);
+    // A dark scrim keeps the label legible over any tier fill.
+    ctx.fillStyle = "rgba(14,14,13,0.55)";
+    ctx.fillRect(r.x + 0.5, r.y + 0.5, r.w - 1, Math.min(HEADER, r.h) - 1);
+    ctx.fillStyle = "rgba(255,255,255,0.95)";
+    ctx.font =
+      '600 11px system-ui, -apple-system, "Segoe UI", sans-serif';
+    ctx.fillText(r.item.name, r.x + 6, r.y + 13);
+    const size = formatBytes(r.item.size);
+    const sizeWidth = ctx.measureText(size).width;
+    if (r.w > 54 + sizeWidth + 16) {
+      ctx.fillStyle = "rgba(255,255,255,0.62)";
+      ctx.fillText(size, r.x + r.w - sizeWidth - 6, r.y + 13);
+    }
     ctx.restore();
   }
 }

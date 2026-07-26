@@ -1,6 +1,74 @@
 # Changelog
 
-## 0.5.0 (unreleased) - Phase 4: monitoring, performance and packaging
+Versions below 0.5.0 were internal development milestones and were never
+published; they are kept as a record of how the engine was built.
+
+## 0.5.0 - 2026-07-27 (first public release)
+
+Renamed from DiskSight to **Mogo's Stat**. Display name, window title, tray and
+docs use `Mogo's Stat`; crates are `mogos-stat-*`; the CLI binary is `mogostat`.
+On-disk locations use `MogosStat` with no punctuation, so the data directory is
+`%LOCALAPPDATA%\MogosStat\` and per-volume quarantines are
+`<drive>:\MogosStat\Quarantine`. Nothing migrates automatically, but nothing had
+shipped under the old name either.
+
+### Security hardening
+
+- **Signed profile updates.** A profile decides what is classified `safe`, so
+  the profile set is a deletion policy. Updates now require HTTPS, a valid
+  Ed25519 signature over the exact index bytes, and a matching SHA-256 per
+  file. Builds without a configured key refuse to update rather than accepting
+  unverified profiles. `mogostat keygen` and `mogostat sign-index` are the
+  publishing side.
+- **Quarantine permissions.** A volume root's default ACEs grant every
+  authenticated local user modify on anything created beneath it, which left
+  quarantined data readable and tamperable, and restore writes tampered content
+  back to the original path. Quarantine roots are now created with an explicit
+  non-inheriting DACL (SYSTEM, Administrators, owner) and a pre-existing root
+  owned by anyone else is refused. On the volume hosting `%LOCALAPPDATA%` the
+  quarantine lives inside it instead.
+- **Path guard hardened.** `forbidden.rs` now canonicalizes before comparing, so
+  `..` traversal, 8.3 short names and junction indirection cannot walk around
+  it; comparison is whole-segment; unresolvable paths fail closed. The blocklist
+  gained SysWOW64, Program Files, ProgramData\Microsoft, registry hives, the
+  page and hibernation files, and drive-root Boot/EFI/Recovery.
+- **Reparse points are never moved.** Symlinks and junctions are refused
+  outright rather than renamed, on both scan paths (the MFT scanner now derives
+  the reparse flag from record attributes).
+- **Profile filenames** are resolved through path components and must be a
+  single plain component, which rejects drive-relative names such as
+  `C:evil.yaml` that contain no separator and no `..` but still escape the
+  target directory.
+- `open_in_explorer` launches an absolute `%SystemRoot%\explorer.exe` instead of
+  resolving `explorer` through the search path.
+- Recursion in the quarantine helpers is depth-capped and no longer follows
+  reparse points.
+- Replaced the unmaintained `serde_yaml` (RUSTSEC-2024-0320) with
+  `serde_yaml_ng`.
+- Releases publish `SHA256SUMS.txt`, and the MSI is Authenticode-signed when a
+  certificate thumbprint is configured.
+
+### Interface
+
+- Rebuilt around an **Editorial** design system: generous type, warm neutral
+  surfaces, hairline rules, one accent, and full light and dark themes with a
+  toggle that overrides the OS setting.
+- Navigation is grouped by intent (Overview, then Explore / Reclaim / Manage)
+  instead of eight peer tabs, and views that need a scan are disabled until
+  there is one.
+- New **Overview**: reclaimable figure, risk composition bar, stat tiles and
+  ranked opportunities, so the landing view answers what to do rather than only
+  what is on the disk.
+- Risk tiers now carry a shape glyph and a text label alongside color, and the
+  treemap draws on a dark plot plane in both themes, because its cells get
+  smaller than any label and color has to stand alone there.
+- The treemap age mode is a single-hue ordinal ramp instead of a rainbow, so the
+  color reads as an order.
+- The trend chart gained a crosshair and hover values, and keeps both series on
+  one shared y-scale.
+- Recommendation cards fill the detail panel when selected.
+
+### Phase 4: monitoring, performance and packaging
 
 - MFT scanner (spec F1): drive-root scans read the NTFS Master File Table
   directly (elevated processes only) for near-instant full-drive scans;
@@ -17,7 +85,7 @@
 - Exports (spec F13): JSON (full structured report) and a self-contained
   HTML report join the CSV export.
 - Profile database updates: profiles can be refreshed from a configured
-  URL into %LOCALAPPDATA%\DiskSight\profiles, layered over the embedded
+  URL into %LOCALAPPDATA%\MogosStat\profiles, layered over the embedded
   set by app id; the whole set is validated before anything is written,
   and a broken override can never brick the app (embedded fallback).
 - Release packaging: tag-triggered GitHub workflow builds and attaches
@@ -55,7 +123,7 @@
 - Restore puts batches or items back exactly where they were and never
   overwrites a file that reappeared at the original location.
 - Hard-rule guard: system locations (System32, WinSxS, Boot, System Volume
-  Information), quarantine folders, and DiskSight's own directory are
+  Information), quarantine folders, and the install directory are
   structurally refused; locked files are skipped and reported.
 - Clean buttons on safe recommendation cards (caution requires an inline
   confirmation); the command layer refuses keep and unknown nodes.
@@ -96,7 +164,7 @@ Hardening pass (no known open findings):
   `package.json`, `**/target` next to a `Cargo.toml`, `**/bin` and `**/obj`
   next to a .NET project file, and `**/.venv` only when it contains
   `pyvenv.cfg`. Look-alike folders inside installed apps stay unknown/kept.
-- SQLite persistence (`%LOCALAPPDATA%\DiskSight\disksight.db`): every scan
+- SQLite persistence (`%LOCALAPPDATA%\MogosStat\mogostat.db`): every scan
   is recorded; the summary strip shows the size delta vs the previous scan
   of the same root; `get_scan_history` IPC command and a settings store lay
   the groundwork for trending (F12).
@@ -137,7 +205,7 @@ Hardening pass (no known open findings):
   with drill-down and risk coloring, largest-files table with filters,
   recommendations view with "you could free X" banner, apps view with
   detection status, detail panel with full explanations, open-in-Explorer.
-- `disksight` CLI (clap): `scan` (text or `--json`, `--follow-links`,
+- `mogostat` CLI (clap): `scan` (text or `--json`, `--follow-links`,
   `%VAR%` expansion in the path argument) and `profiles` commands.
 - CSV export of the full classified file list to the Downloads folder.
 - Age filter in the largest-files view (not accessed in 30/90/180/365 days).

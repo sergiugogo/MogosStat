@@ -7,3 +7,4 @@
 
 pub mod forbidden;
 pub mod quarantine;
+pub mod secure_dir;

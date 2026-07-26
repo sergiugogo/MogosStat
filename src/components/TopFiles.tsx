@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { api } from "../api";
 import type { RiskFilter, TopFile } from "../types";
-import { formatBytes, formatDate, riskColor, riskLabel } from "../format";
+import { formatBytes, formatCount, formatDate, tierOf } from "../format";
+import { RiskChip } from "./ui";
 
 interface Props {
   /** Increments whenever a new scan completes; 0 = no scan yet. */
@@ -15,6 +16,11 @@ type SortKey = "size" | "path" | "age";
 
 const PAGE = 500;
 
+/**
+ * The table view over the whole scan. It is also the accessibility fallback
+ * for the treemap: every figure the map encodes with color is available here
+ * as text.
+ */
 export default function TopFiles({ scanKey, reliableAccess, onSelect }: Props) {
   const [files, setFiles] = useState<TopFile[]>([]);
   const [truncated, setTruncated] = useState(false);
@@ -75,76 +81,100 @@ export default function TopFiles({ scanKey, reliableAccess, onSelect }: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [files, sortKey, asc, reliableAccess]);
 
-  function header(label: string, key: SortKey, numeric = false) {
+  function header(label: string, key: SortKey, extra?: "num" | "grow") {
+    const active = sortKey === key;
     return (
       <th
-        className={numeric ? "num" : undefined}
+        className={extra}
+        aria-sort={active ? (asc ? "ascending" : "descending") : "none"}
         onClick={() => {
-          if (sortKey === key) setAsc(!asc);
+          if (active) setAsc(!asc);
           else {
             setSortKey(key);
             setAsc(key === "path");
           }
         }}
       >
-        {label} {sortKey === key ? (asc ? "▲" : "▼") : ""}
+        {label}
+        {active ? (asc ? " ↑" : " ↓") : ""}
       </th>
     );
   }
 
   return (
     <>
-      <div className="filters">
+      <div className="row">
+        <label htmlFor="q" className="sr-only">
+          Filter by path or application
+        </label>
         <input
-          type="text"
-          placeholder="Filter by path or app..."
+          id="q"
+          type="search"
+          placeholder="Filter by path or application"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          style={{ width: 260 }}
+          style={{ width: 240 }}
         />
-        Risk:
-        <select value={risk} onChange={(e) => setRisk(e.target.value as RiskFilter)}>
-          <option value="all">All</option>
-          <option value="safe">Safe to delete</option>
-          <option value="caution">Review first</option>
-          <option value="keep">Keep</option>
-          <option value="unknown">Unknown</option>
-        </select>
-        Larger than:
-        <select value={minSize} onChange={(e) => setMinSize(Number(e.target.value))}>
-          <option value={0}>Any size</option>
-          <option value={100 * 1024 * 1024}>100 MB</option>
-          <option value={500 * 1024 * 1024}>500 MB</option>
-          <option value={1024 * 1024 * 1024}>1 GB</option>
-        </select>
-        Not {reliableAccess ? "accessed" : "modified"} in:
-        <select value={minAgeDays} onChange={(e) => setMinAgeDays(Number(e.target.value))}>
-          <option value={0}>Any time</option>
-          <option value={30}>30+ days</option>
-          <option value={90}>90+ days</option>
-          <option value={180}>180+ days</option>
-          <option value={365}>1+ year</option>
-        </select>
-        <span>
-          {visible.length} files
-          {truncated ? ` (largest ${PAGE} of more matches)` : ""}
+        <span className="field">
+          Risk
+          <select value={risk} onChange={(e) => setRisk(e.target.value as RiskFilter)}>
+            <option value="all">Any</option>
+            <option value="safe">Safe to delete</option>
+            <option value="caution">Review first</option>
+            <option value="keep">Keep</option>
+            <option value="unknown">Unknown</option>
+          </select>
         </span>
-        {!reliableAccess && minAgeDays > 0 && (
-          <span title="NtfsDisableLastAccessUpdate is set on this system">
-            ⚠ last-access tracking is off; aging by modified date
-          </span>
-        )}
-        {loadError && (
-          <span style={{ color: "var(--keep)" }}>⚠ file query failed: {loadError}</span>
-        )}
+        <span className="field">
+          Larger than
+          <select value={minSize} onChange={(e) => setMinSize(Number(e.target.value))}>
+            <option value={0}>Any size</option>
+            <option value={100 * 1024 * 1024}>100 MB</option>
+            <option value={500 * 1024 * 1024}>500 MB</option>
+            <option value={1024 * 1024 * 1024}>1 GB</option>
+          </select>
+        </span>
+        <span className="field">
+          Untouched for
+          <select
+            value={minAgeDays}
+            onChange={(e) => setMinAgeDays(Number(e.target.value))}
+          >
+            <option value={0}>Any time</option>
+            <option value={30}>30+ days</option>
+            <option value={90}>90+ days</option>
+            <option value={180}>180+ days</option>
+            <option value={365}>1+ year</option>
+          </select>
+        </span>
+        <span className="muted pushed nowrap">
+          {formatCount(visible.length)} files
+          {truncated ? `, largest ${PAGE} of more` : ""}
+        </span>
       </div>
+
+      {!reliableAccess && minAgeDays > 0 && (
+        <p className="banner" role="status">
+          <span className="banner-body">
+            Last-access tracking is disabled on this system
+            (NtfsDisableLastAccessUpdate), so age is measured from the modified
+            date instead.
+          </span>
+        </p>
+      )}
+      {loadError && (
+        <p className="banner banner-warn" role="alert">
+          <span className="banner-body">File query failed: {loadError}</span>
+        </p>
+      )}
+
       <div className="table-wrap">
         <table>
           <thead>
             <tr>
-              {header("Size", "size", true)}
-              {header("Path", "path")}
-              <th>App</th>
+              {header("Size", "size", "num")}
+              {header("Path", "path", "grow")}
+              <th>Application</th>
               <th>Risk</th>
               {header(reliableAccess ? "Last accessed" : "Modified", "age")}
             </tr>
@@ -153,17 +183,14 @@ export default function TopFiles({ scanKey, reliableAccess, onSelect }: Props) {
             {visible.map((f) => (
               <tr key={f.node} onClick={() => onSelect(f.node)}>
                 <td className="num">{formatBytes(f.size)}</td>
-                <td title={f.path}>{f.path}</td>
-                <td>{f.app_name ?? "-"}</td>
-                <td>
-                  <span
-                    className="badge"
-                    style={{ background: riskColor(f.classification, f.unknown) }}
-                  >
-                    {riskLabel(f.classification, f.unknown)}
-                  </span>
+                <td className="grow" title={f.path}>
+                  {f.path}
                 </td>
-                <td>{formatDate(ageOf(f))}</td>
+                <td className="muted">{f.app_name ?? "none"}</td>
+                <td>
+                  <RiskChip tier={tierOf(f.classification, f.unknown)} short />
+                </td>
+                <td className="mono">{formatDate(ageOf(f))}</td>
               </tr>
             ))}
           </tbody>

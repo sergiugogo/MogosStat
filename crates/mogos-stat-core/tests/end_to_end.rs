@@ -3,9 +3,9 @@
 
 use std::fs;
 
-use disksight_core::analyzer::reports;
-use disksight_core::profiles::{parser, Classification, ProfileEngine};
-use disksight_core::{scan, Classifier, ScanOptions};
+use mogos_stat_core::analyzer::reports;
+use mogos_stat_core::profiles::{parser, Classification, ProfileEngine};
+use mogos_stat_core::{scan, Classifier, ScanOptions};
 
 #[test]
 fn scan_classify_and_report_a_real_tree() {
@@ -26,18 +26,18 @@ fn scan_classify_and_report_a_real_tree() {
 
     // Profile anchored at the temp root via an env var, exactly how real
     // profiles anchor at %LOCALAPPDATA%.
-    std::env::set_var("DISKSIGHT_E2E_ROOT", root.to_string_lossy().to_string());
+    std::env::set_var("MOGOSTAT_E2E_ROOT", root.to_string_lossy().to_string());
     let yaml = r#"
 app: { name: "E2E App", id: "e2e-app" }
 paths:
-  - pattern: '%DISKSIGHT_E2E_ROOT%/app/cache/**'
+  - pattern: '%MOGOSTAT_E2E_ROOT%/app/cache/**'
     classification: safe
     category: cache
     description: "Test cache."
     consequences: "None."
     regeneration: "Automatic."
     confidence: verified
-  - pattern: '%DISKSIGHT_E2E_ROOT%/app/settings.json'
+  - pattern: '%MOGOSTAT_E2E_ROOT%/app/settings.json'
     classification: keep
     category: config
     description: "Test settings."

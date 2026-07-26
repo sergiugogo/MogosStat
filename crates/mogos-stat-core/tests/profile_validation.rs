@@ -3,7 +3,7 @@
 //! This is the test behind the profile-validation CI job: every profile must
 //! parse, compile, and meet the documentation bar defined in docs/SAFETY.md.
 
-use disksight_core::profiles::{parser, Classification, ProfileEngine};
+use mogos_stat_core::profiles::{parser, Classification, ProfileEngine};
 
 fn profiles_dir() -> std::path::PathBuf {
     std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../profiles"))

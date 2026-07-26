@@ -1,6 +1,6 @@
 # App Profile Format
 
-App profiles are the intelligence layer of DiskSight: YAML files (one per app)
+App profiles are the intelligence layer of Mogo's Stat: YAML files (one per app)
 that map filesystem paths to applications and classify them. They live in
 [`profiles/`](../profiles/) and are embedded into the app at build time.
 

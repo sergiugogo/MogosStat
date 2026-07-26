@@ -20,7 +20,7 @@
 └──────────────────────┬─────────────────────────────┘
                        │ plain Rust API
 ┌──────────────────────┴─────────────────────────────┐
-│ crates/disksight-core, the engine (no GUI deps)   │
+│ crates/mogos-stat-core, the engine (no GUI deps)   │
 │   scanner/   jwalk parallel walk → flat DFS arena  │
 │   profiles/  YAML parse → env expand → GlobSet     │
 │   analyzer/  classifier + summary/recommendations  │
@@ -29,7 +29,7 @@
 └────────────────────────────────────────────────────┘
 ```
 
-`crates/disksight-cli` wraps the same engine for terminal use and testing.
+`crates/mogos-stat-cli` wraps the same engine for terminal use and testing.
 
 ## Key design decisions
 
@@ -79,7 +79,7 @@ immutable snapshot, so the UI never blocks. Scan progress streams over the
 
 ### Quarantine (Phase 2)
 
-"Delete" renames paths into `<drive>:\DiskSight\Quarantine\<batch>\<mirrored
+"Delete" renames paths into `<drive>:\MogosStat\Quarantine\<batch>\<mirrored
 path>` and records them in the manifest tables. Same-volume renames are
 instant and never touch file bytes; the rare cross-volume fallback (mount
 points) copies with size verification before removing the source. Each

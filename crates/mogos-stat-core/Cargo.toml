@@ -1,0 +1,34 @@
+[package]
+name = "mogos-stat-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+serde_yaml_ng = { workspace = true }
+thiserror = { workspace = true }
+jwalk = { workspace = true }
+globset = { workspace = true }
+rusqlite = { version = "0.32", features = ["bundled"] }
+rayon = "1"
+sha2 = "0.10"
+# Verifies the signature on downloaded profile indexes; see profiles/update.rs.
+# "rand_core" pulls the keygen half, used only by the CLI's signing tooling.
+ed25519-dalek = { version = "2", features = ["rand_core"] }
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.55"
+ntfs = "0.4"
+# Quarantine directories are created with an explicit DACL instead of
+# inheriting the permissive volume-root ACEs; see cleaner/secure_dir.rs.
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_System_Threading",
+] }
+
+[dev-dependencies]
+tempfile = "3"
